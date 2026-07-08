@@ -19,12 +19,16 @@
     "next-intl": "^3.26.0",
     "@react-three/fiber": "latest",
     "fast-check": "latest",
-    "three": "latest"
+    "three": "latest",
+    "zustand": "^4.5.0",
+    ", ": "latest",
+    "@playwright/test": "latest"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
+    "@types/three": "latest",
     "autoprefixer": "^10.4.21",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",

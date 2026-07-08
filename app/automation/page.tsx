@@ -1,879 +1,617 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence, type Variants } from "framer-motion";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import * as THREE from "three";
-import { Activity, Terminal, Play, Square, RotateCcw, CheckCircle, XCircle, Clock, Zap, Code2, GitBranch, Layers, ChevronDown, ChevronUp, Filter, Download, Maximize2 } from 'lucide-react';
-import { fadeInUp, fadeIn, staggerContainer, scaleIn, slideInLeft, slideInRight } from "@/lib/motion";
+import { useState, useEffect, useRef, useCallback, Fragment } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Play, Pause, Square, Download, Filter, CheckCircle, XCircle, Clock, Zap, Activity, Terminal, GitBranch, Layers, AlertTriangle, Circle, ChevronRight, RotateCcw } from 'lucide-react';
 import {
-  CANDIDATE_NAME,
-  CANDIDATE_ROLE,
-  CANDIDATE_COMPANY,
-} from "@/lib/data";
+  fadeInUp,
+  fadeIn,
+  staggerContainer,
+  scaleIn,
+  slideInLeft,
+  slideInRight,
+  springScale,
+} from "@/lib/motion";
+import { CANDIDATE_NAME, CANDIDATE_ROLE, CANDIDATE_COMPANY } from "@/lib/data";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 type NodeStatus = "idle" | "executing" | "passed" | "failed";
+type LogLevel = "INFO" | "PASS" | "FAIL" | "WARN" | "PERF" | "DEBUG";
+type FilterStatus = "all" | "passed" | "failed" | "executing";
 
 interface TestNode {
   id: string;
   name: string;
+  suite: string;
   status: NodeStatus;
   duration: number;
-  angle: number;
-  helixIndex: number;
+  lastRun: string;
   strand: 0 | 1;
+  index: number;
 }
 
-interface TerminalLine {
+interface LogLine {
   id: number;
   timestamp: string;
-  level: "INFO" | "PASS" | "FAIL" | "WARN" | "DEBUG" | "PERF";
-  message: string;
+  level: LogLevel;
+  payload: string;
+}
+
+interface MetricCard {
+  label: string;
+  value: string;
+  sub: string;
+  color: string;
+  icon: React.ReactNode;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const TEST_NAMES = [
-  "test_veridat_auth_flow",
-  "test_marketplace_search",
-  "test_dataset_upload",
-  "test_payment_gateway",
-  "test_api_rate_limit",
-  "test_user_permissions",
-  "test_data_export_csv",
-  "test_dashboard_render",
-  "test_notification_push",
-  "test_session_timeout",
-  "test_concurrent_users",
-  "test_schema_validation",
-  "test_webhook_delivery",
-  "test_cache_invalidation",
-  "test_file_integrity",
-  "test_oauth_callback",
-  "test_pagination_cursor",
-  "test_search_relevance",
-  "test_audit_log_write",
-  "test_billing_cycle",
+const INITIAL_TESTS: TestNode[] = [
+  { id: "t01", name: "veridat.auth.login_valid", suite: "Auth", status: "passed", duration: 342, lastRun: "12s ago", strand: 0, index: 0 },
+  { id: "t02", name: "veridat.auth.otp_verify", suite: "Auth", status: "passed", duration: 289, lastRun: "18s ago", strand: 1, index: 1 },
+  { id: "t03", name: "veridat.auth.session_rbac", suite: "Auth", status: "executing", duration: 0, lastRun: "now", strand: 0, index: 2 },
+  { id: "t04", name: "veridat.upload.large_file", suite: "Upload", status: "passed", duration: 1204, lastRun: "1m ago", strand: 1, index: 3 },
+  { id: "t05", name: "veridat.upload.folder_handle", suite: "Upload", status: "passed", duration: 892, lastRun: "2m ago", strand: 0, index: 4 },
+  { id: "t06", name: "veridat.upload.cloud_gdrive", suite: "Upload", status: "executing", duration: 0, lastRun: "now", strand: 1, index: 5 },
+  { id: "t07", name: "veridat.upload.malware_scan", suite: "Upload", status: "failed", duration: 3201, lastRun: "3m ago", strand: 0, index: 6 },
+  { id: "t08", name: "veridat.payment.stripe_flow", suite: "Payments", status: "passed", duration: 743, lastRun: "4m ago", strand: 1, index: 7 },
+  { id: "t09", name: "veridat.payment.kyc_onboard", suite: "Payments", status: "passed", duration: 1102, lastRun: "5m ago", strand: 0, index: 8 },
+  { id: "t10", name: "veridat.payment.refund_flow", suite: "Payments", status: "idle", duration: 0, lastRun: "—", strand: 1, index: 9 },
+  { id: "t11", name: "veridat.marketplace.search", suite: "Marketplace", status: "passed", duration: 267, lastRun: "6m ago", strand: 0, index: 10 },
+  { id: "t12", name: "veridat.marketplace.seller_onboard", suite: "Marketplace", status: "passed", duration: 512, lastRun: "7m ago", strand: 1, index: 11 },
+  { id: "t13", name: "veridat.marketplace.buyer_flow", suite: "Marketplace", status: "executing", duration: 0, lastRun: "now", strand: 0, index: 12 },
+  { id: "t14", name: "veridat.chat.realtime_msg", suite: "Chat", status: "passed", duration: 401, lastRun: "8m ago", strand: 1, index: 13 },
+  { id: "t15", name: "veridat.chat.msg_ordering", suite: "Chat", status: "failed", duration: 2001, lastRun: "9m ago", strand: 0, index: 14 },
+  { id: "t16", name: "veridat.admin.user_manage", suite: "Admin", status: "passed", duration: 334, lastRun: "10m ago", strand: 1, index: 15 },
+  { id: "t17", name: "veridat.admin.validation_rules", suite: "Admin", status: "idle", duration: 0, lastRun: "—", strand: 0, index: 16 },
+  { id: "t18", name: "veridat.security.encryption", suite: "Security", status: "passed", duration: 678, lastRun: "11m ago", strand: 1, index: 17 },
+  { id: "t19", name: "veridat.security.download_integrity", suite: "Security", status: "passed", duration: 445, lastRun: "12m ago", strand: 0, index: 18 },
+  { id: "t20", name: "veridat.api.datasets_GET", suite: "API", status: "idle", duration: 0, lastRun: "—", strand: 1, index: 19 },
 ];
 
-const TERMINAL_TEMPLATES = [
-  (ts: string) => `{"ts":"${ts}","level":"INFO","suite":"playwright","test":"test_veridat_auth_flow","action":"navigate","url":"https://app.veridat.io/login","status":"ok"}`,
-  (ts: string) => `{"ts":"${ts}","level":"PASS","suite":"playwright","assertion":"expect(page.locator('[data-testid=dashboard]')).toBeVisible()","elapsed_ms":${Math.floor(Math.random() * 400 + 80)},"status":"passed"}`,
-  (ts: string) => `{"ts":"${ts}","level":"PERF","suite":"jmeter","endpoint":"/api/v2/datasets","rps":${(Math.random() * 800 + 200).toFixed(1)},"p99_ms":${(Math.random() * 120 + 40).toFixed(1)},"error_rate":"${(Math.random() * 0.5).toFixed(2)}%"}`,
-  (ts: string) => `{"ts":"${ts}","level":"INFO","suite":"api","method":"POST","path":"/api/v2/marketplace/search","body":{"query":"climate","filters":{"verified":true}},"status":200,"latency_ms":${Math.floor(Math.random() * 80 + 20)}}`,
-  (ts: string) => `{"ts":"${ts}","level":"PASS","suite":"playwright","test":"test_dataset_upload","step":"file_drop_zone","file":"sample_climate_data.csv","size_kb":2048,"status":"uploaded"}`,
-  (ts: string) => `{"ts":"${ts}","level":"WARN","suite":"jmeter","thread_group":"LoadTest_10k","active_threads":${Math.floor(Math.random() * 500 + 9500)},"queue_depth":${Math.floor(Math.random() * 200)},"heap_mb":${Math.floor(Math.random() * 512 + 1024)}}`,
-  (ts: string) => `{"ts":"${ts}","level":"INFO","suite":"playwright","test":"test_payment_gateway","action":"fill","selector":"[name=card_number]","value":"4242424242424242","masked":true}`,
-  (ts: string) => `{"ts":"${ts}","level":"PASS","suite":"api","endpoint":"/api/v2/users/me","assertion":"response.status === 200","assertion":"schema_valid","elapsed_ms":${Math.floor(Math.random() * 60 + 15)}}`,
-  (ts: string) => `{"ts":"${ts}","level":"PERF","suite":"k6","scenario":"spike_test","vus":${Math.floor(Math.random() * 200 + 800)},"iterations":${Math.floor(Math.random() * 5000 + 10000)},"http_req_duration_p95":${(Math.random() * 200 + 100).toFixed(1)}ms}`,
-  (ts: string) => `{"ts":"${ts}","level":"FAIL","suite":"playwright","test":"test_concurrent_users","error":"TimeoutError: locator.click: Timeout 30000ms exceeded","selector":"[data-testid=submit-btn]","retries":3}`,
-  (ts: string) => `{"ts":"${ts}","level":"DEBUG","suite":"playwright","action":"screenshot","path":"artifacts/test_dashboard_render_1.png","viewport":"1920x1080"}`,
-  (ts: string) => `{"ts":"${ts}","level":"INFO","suite":"api","method":"GET","path":"/api/v2/datasets?page=1&limit=50","status":200,"count":50,"total":1247,"latency_ms":${Math.floor(Math.random() * 40 + 10)}}`,
-  (ts: string) => `{"ts":"${ts}","level":"PASS","suite":"playwright","test":"test_schema_validation","validator":"ajv","schema":"DatasetSchema_v3","errors":0,"warnings":0}`,
-  (ts: string) => `{"ts":"${ts}","level":"PERF","suite":"jmeter","sampler":"HTTP Request","label":"POST /api/v2/upload","samples":${Math.floor(Math.random() * 1000 + 500)},"avg_ms":${Math.floor(Math.random() * 300 + 100)},"throughput":"${(Math.random() * 50 + 20).toFixed(1)}/sec"}`,
-  (ts: string) => `{"ts":"${ts}","level":"INFO","suite":"playwright","browser":"chromium","version":"119.0.6045.105","workers":4,"test_count":${Math.floor(Math.random() * 50 + 380)},"parallel":true}`,
+const LOG_TEMPLATES: ((ts: string) => { level: LogLevel; payload: string })[] = [
+  (ts) => ({ level: "INFO", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.auth.login_valid","action":"navigate","url":"https://veridat-demo.daticsai.com/login","status":"ok"}` }),
+  (ts) => ({ level: "PASS", payload: `{"ts":"${ts}","suite":"playwright","assertion":"expect(page.locator('[data-testid=dashboard]')).toBeVisible()","elapsed_ms":${Math.floor(Math.random() * 400 + 80)},"status":"passed"}` }),
+  (ts) => ({ level: "PERF", payload: `{"ts":"${ts}","suite":"jmeter","endpoint":"/api/v2/datasets","rps":${(Math.random() * 800 + 200).toFixed(1)},"p99_ms":${(Math.random() * 120 + 40).toFixed(1)},"error_rate":"${(Math.random() * 0.5).toFixed(2)}%"}` }),
+  (ts) => ({ level: "INFO", payload: `{"ts":"${ts}","suite":"postman","method":"POST","path":"/api/v2/marketplace/search","body":{"query":"climate","filters":{"verified":true}},"status":200,"latency_ms":${Math.floor(Math.random() * 80 + 20)}}` }),
+  (ts) => ({ level: "PASS", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.upload.large_file","step":"file_drop_zone","file":"sample_climate_data.csv","size_kb":2048,"status":"uploaded"}` }),
+  (ts) => ({ level: "WARN", payload: `{"ts":"${ts}","suite":"jmeter","thread_group":"LoadTest_10k","active_threads":${Math.floor(Math.random() * 500 + 9500)},"queue_depth":${Math.floor(Math.random() * 200)},"heap_mb":${Math.floor(Math.random() * 512 + 1024)}}` }),
+  (ts) => ({ level: "INFO", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.payment.stripe_flow","action":"fill","selector":"[name=card_number]","value":"4242424242424242","masked":true}` }),
+  (ts) => ({ level: "PASS", payload: `{"ts":"${ts}","suite":"postman","endpoint":"/api/v2/users/me","assertion":"response.status === 200","schema_valid":true,"elapsed_ms":${Math.floor(Math.random() * 60 + 15)}}` }),
+  (ts) => ({ level: "FAIL", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.upload.malware_scan","error":"TimeoutError: locator.click: Timeout 30000ms exceeded","selector":"[data-testid=scan-result]","retries":3}` }),
+  (ts) => ({ level: "DEBUG", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.auth.session_rbac","action":"check_role","role":"buyer","expected":"read_only","actual":"read_only","match":true}` }),
+  (ts) => ({ level: "PERF", payload: `{"ts":"${ts}","suite":"jmeter","scenario":"spike_test","vus":${Math.floor(Math.random() * 200 + 800)},"iterations":${Math.floor(Math.random() * 5000 + 10000)},"http_req_duration_p95":"${(Math.random() * 200 + 100).toFixed(1)}ms"}` }),
+  (ts) => ({ level: "INFO", payload: `{"ts":"${ts}","suite":"clickup","action":"issue_created","id":"CU-${Math.floor(Math.random() * 9000 + 1000)}","title":"Chat message ordering fails under load","priority":"high","assignee":"Rao Muhammad Ali"}` }),
+  (ts) => ({ level: "PASS", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.security.encryption","step":"decrypt_verify","algorithm":"AES-256-GCM","integrity":"ok","elapsed_ms":${Math.floor(Math.random() * 300 + 100)}}` }),
+  (ts) => ({ level: "INFO", payload: `{"ts":"${ts}","suite":"postman","method":"GET","path":"/api/v2/marketplace","query":{"page":1,"limit":20},"status":200,"count":${Math.floor(Math.random() * 50 + 10)}}` }),
+  (ts) => ({ level: "WARN", payload: `{"ts":"${ts}","suite":"playwright","test":"veridat.chat.realtime_msg","warning":"WebSocket reconnect detected","attempt":2,"delay_ms":1200}` }),
 ];
 
-const STAT_CARDS = [
-  { label: "Total Tests", key: "total", icon: Layers, color: "text-zinc-300" },
-  { label: "Passed", key: "passed", icon: CheckCircle, color: "text-emerald-400" },
-  { label: "Failed", key: "failed", icon: XCircle, color: "text-red-400" },
-  { label: "Avg Duration", key: "avgDuration", icon: Clock, color: "text-amber-400" },
-];
+const LEVEL_COLORS: Record<LogLevel, string> = {
+  INFO: "text-cyan-400",
+  PASS: "text-emerald-400",
+  FAIL: "text-red-400",
+  WARN: "text-amber-400",
+  PERF: "text-violet-400",
+  DEBUG: "text-zinc-500",
+};
 
-// ─── Utility ──────────────────────────────────────────────────────────────────
+const LEVEL_BG: Record<LogLevel, string> = {
+  INFO: "bg-cyan-500/10 border-cyan-500/20",
+  PASS: "bg-emerald-500/10 border-emerald-500/20",
+  FAIL: "bg-red-500/10 border-red-500/20",
+  WARN: "bg-amber-500/10 border-amber-500/20",
+  PERF: "bg-violet-500/10 border-violet-500/20",
+  DEBUG: "bg-zinc-800/40 border-zinc-700/20",
+};
 
-function getStatusColor(status: NodeStatus): string {
-  switch (status) {
-    case "executing": return "#f59e0b";
-    case "passed": return "#10b981";
-    case "failed": return "#ef4444";
-    default: return "#52525b";
-  }
+const STATUS_COLORS: Record<NodeStatus, string> = {
+  idle: "bg-zinc-700 border-zinc-600",
+  executing: "bg-amber-500 border-amber-400",
+  passed: "bg-emerald-500 border-emerald-400",
+  failed: "bg-red-500 border-red-400",
+};
+
+const STATUS_TEXT: Record<NodeStatus, string> = {
+  idle: "text-zinc-400",
+  executing: "text-amber-300",
+  passed: "text-emerald-300",
+  failed: "text-red-300",
+};
+
+function getNow(): string {
+  const d = new Date();
+  return [
+    String(d.getHours()).padStart(2, "0"),
+    String(d.getMinutes()).padStart(2, "0"),
+    String(d.getSeconds()).padStart(2, "0"),
+    String(d.getMilliseconds()).padStart(3, "0"),
+  ].join(":");
 }
 
-function getLevelColor(level: TerminalLine["level"]): string {
-  switch (level) {
-    case "PASS": return "text-emerald-400";
-    case "FAIL": return "text-red-400";
-    case "WARN": return "text-amber-400";
-    case "PERF": return "text-cyan-400";
-    case "DEBUG": return "text-zinc-500";
-    default: return "text-zinc-300";
-  }
-}
+// ─── Helix Node Component ─────────────────────────────────────────────────────
 
-function getLevelBg(level: TerminalLine["level"]): string {
-  switch (level) {
-    case "PASS": return "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
-    case "FAIL": return "bg-red-500/10 text-red-400 border-red-500/20";
-    case "WARN": return "bg-amber-500/10 text-amber-400 border-amber-500/20";
-    case "PERF": return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
-    case "DEBUG": return "bg-zinc-800/60 text-zinc-500 border-zinc-700/30";
-    default: return "bg-zinc-800/40 text-zinc-300 border-zinc-700/20";
-  }
-}
-
-function buildInitialNodes(): TestNode[] {
-  const nodes: TestNode[] = [];
-  const count = 20;
-  for (let i = 0; i < count; i++) {
-    const strand = (i % 2) as 0 | 1;
-    nodes.push({
-      id: `node-${i}`,
-      name: TEST_NAMES[i % TEST_NAMES.length],
-      status: "idle",
-      duration: 0,
-      angle: (i / count) * Math.PI * 4,
-      helixIndex: i,
-      strand,
-    });
-  }
-  return nodes;
-}
-
-// ─── 3D Helix Scene ───────────────────────────────────────────────────────────
-
-interface HelixSceneProps {
-  nodes: TestNode[];
-}
-
-function HelixScene({ nodes }: HelixSceneProps) {
-  const groupRef = useRef<THREE.Group>(null);
-  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const connectorRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const timeRef = useRef(0);
-
-  useFrame((_, delta) => {
-    timeRef.current += delta * 0.3;
-    if (groupRef.current) {
-      groupRef.current.rotation.y = timeRef.current * 0.4;
-    }
-
-    nodes.forEach((node, i) => {
-      const mesh = meshRefs.current[i];
-      if (!mesh) return;
-      const color = getStatusColor(node.status);
-      (mesh.material as THREE.MeshStandardMaterial).color.set(color);
-      (mesh.material as THREE.MeshStandardMaterial).emissive.set(color);
-      const pulse = node.status === "executing" ? 0.4 + Math.sin(timeRef.current * 6 + i) * 0.3 : node.status === "passed" ? 0.3 : node.status === "failed" ? 0.25 : 0.05;
-      (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = pulse;
-      const scale = node.status === "executing" ? 1.2 + Math.sin(timeRef.current * 8 + i) * 0.15 : 1.0;
-      mesh.scale.setScalar(scale);
-    });
-  });
-
-  const getNodePosition = (node: TestNode): [number, number, number] => {
-    const t = node.angle;
-    const radius = 1.4;
-    const x = Math.cos(t + (node.strand === 1 ? Math.PI : 0)) * radius;
-    const y = (node.helixIndex / 20) * 6 - 3;
-    const z = Math.sin(t + (node.strand === 1 ? Math.PI : 0)) * radius;
-    return [x, y, z];
-  };
+function HelixNode({ node, x, y }: { node: TestNode; x: number; y: number }) {
+  const isExecuting = node.status === "executing";
+  const color =
+    node.status === "passed"
+      ? "#10b981"
+      : node.status === "failed"
+      ? "#ef4444"
+      : node.status === "executing"
+      ? "#f59e0b"
+      : "#52525b";
 
   return (
-    <group ref={groupRef}>
-      {/* Ambient + directional lights */}
-      <ambientLight intensity={0.3} />
-      <pointLight position={[4, 4, 4]} intensity={1.2} color="#10b981" />
-      <pointLight position={[-4, -4, -4]} intensity={0.6} color="#6366f1" />
-      <pointLight position={[0, 6, 0]} intensity={0.8} color="#f59e0b" />
-
-      {/* Helix backbone tubes */}
-      {[0, 1].map((strand) => {
-        const points: THREE.Vector3[] = [];
-        for (let i = 0; i <= 80; i++) {
-          const t = (i / 80) * Math.PI * 4;
-          const radius = 1.4;
-          const x = Math.cos(t + (strand === 1 ? Math.PI : 0)) * radius;
-          const y = (i / 80) * 6 - 3;
-          const z = Math.sin(t + (strand === 1 ? Math.PI : 0)) * radius;
-          points.push(new THREE.Vector3(x, y, z));
-        }
-        const curve = new THREE.CatmullRomCurve3(points);
-        const tubeGeo = new THREE.TubeGeometry(curve, 120, 0.025, 8, false);
-        return (
-          <mesh key={strand} geometry={tubeGeo}>
-            <meshStandardMaterial
-              color={strand === 0 ? "#10b981" : "#6366f1"}
-              emissive={strand === 0 ? "#10b981" : "#6366f1"}
-              emissiveIntensity={0.4}
-              transparent
-              opacity={0.7}
-            />
-          </mesh>
-        );
-      })}
-
-      {/* Connector rungs */}
-      {Array.from({ length: 10 }).map((_, i) => {
-        const t = (i / 10) * Math.PI * 4;
-        const radius = 1.4;
-        const y = (i / 10) * 6 - 3;
-        const x0 = Math.cos(t) * radius;
-        const z0 = Math.sin(t) * radius;
-        const x1 = Math.cos(t + Math.PI) * radius;
-        const z1 = Math.sin(t + Math.PI) * radius;
-        const start = new THREE.Vector3(x0, y, z0);
-        const end = new THREE.Vector3(x1, y, z1);
-        const dir = end.clone().sub(start);
-        const len = dir.length();
-        const mid = start.clone().add(end).multiplyScalar(0.5);
-        const cyl = new THREE.CylinderGeometry(0.015, 0.015, len, 6);
-        const quat = new THREE.Quaternion();
-        quat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
-        return (
-          <mesh key={`rung-${i}`} geometry={cyl} position={[mid.x, mid.y, mid.z]} quaternion={quat}>
-            <meshStandardMaterial color="#3f3f46" emissive="#3f3f46" emissiveIntensity={0.2} transparent opacity={0.5} />
-          </mesh>
-        );
-      })}
-
-      {/* Test node spheres */}
-      {nodes.map((node, i) => {
-        const pos = getNodePosition(node);
-        return (
-          <mesh
-            key={node.id}
-            ref={(el) => { meshRefs.current[i] = el; }}
-            position={pos}
-          >
-            <sphereGeometry args={[0.12, 16, 16]} />
-            <meshStandardMaterial
-              color={getStatusColor(node.status)}
-              emissive={getStatusColor(node.status)}
-              emissiveIntensity={0.3}
-              roughness={0.2}
-              metalness={0.8}
-            />
-          </mesh>
-        );
-      })}
-    </group>
+    <g transform={`translate(${x}, ${y})`}>
+      {isExecuting && (
+        <circle r="14" fill={color} opacity="0.2">
+          <animate attributeName="r" values="10;18;10" dur="1.5s" repeatCount="indefinite" />
+          <animate attributeName="opacity" values="0.3;0;0.3" dur="1.5s" repeatCount="indefinite" />
+        </circle>
+      )}
+      <circle
+        r="10"
+        fill={color}
+        opacity={node.status === "idle" ? 0.4 : 0.9}
+        stroke={color}
+        strokeWidth="1.5"
+      />
+      <text
+        x="0"
+        y="0"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize="5"
+        fill="white"
+        fontFamily="monospace"
+        opacity="0.9"
+      >
+        {node.name.split(".").pop()?.slice(0, 6) ?? ""}
+      </text>
+    </g>
   );
 }
 
-// ─── BiHelixStream Canvas ─────────────────────────────────────────────────────
+// ─── Bi-Helix Stream ──────────────────────────────────────────────────────────
 
-interface BiHelixStreamProps {
-  nodes: TestNode[];
-}
+function BiHelixStream({ nodes }: { nodes: TestNode[] }) {
+  const SVG_W = 320;
+  const NODE_SPACING = 56;
+  const TOTAL_H = nodes.length * NODE_SPACING + 80;
+  const CX = SVG_W / 2;
+  const AMPLITUDE = 80;
 
-function BiHelixStream({ nodes }: BiHelixStreamProps) {
+  // Compute positions for each node
+  const nodePositions = nodes.map((node, i) => {
+    const t = (i / (nodes.length - 1)) * Math.PI * 3;
+    const yBase = 40 + i * NODE_SPACING;
+    const xOffset = Math.sin(t) * AMPLITUDE;
+    const x = node.strand === 0 ? CX + xOffset : CX - xOffset;
+    return { node, x, y: yBase };
+  });
+
+  // Pair nodes for rungs (connect strand 0 and strand 1 at same index)
+  const strand0 = nodePositions.filter((n) => n.node.strand === 0);
+  const strand1 = nodePositions.filter((n) => n.node.strand === 1);
+  const rungs = strand0.map((s0, i) => {
+    const s1 = strand1[i];
+    if (!s1) return null;
+    return { x1: s0.x, y1: s0.y, x2: s1.x, y2: s1.y };
+  }).filter(Boolean);
+
   return (
-    <div className="w-full h-full">
-      <Canvas
-        camera={{ position: [0, 0, 7], fov: 50 }}
-        gl={{ antialias: true, alpha: true }}
-        style={{ background: "transparent" }}
+    <div className="relative overflow-hidden" style={{ minHeight: 600 }}>
+      {/* Scrolling container */}
+      <div
+        className="absolute inset-0 overflow-hidden"
+        style={{ maskImage: "linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)" }}
       >
-        <HelixScene nodes={nodes} />
-      </Canvas>
+        <div
+          style={{
+            animation: "helixScroll 18s linear infinite",
+            willChange: "transform",
+          }}
+        >
+          <svg
+            width={SVG_W}
+            height={TOTAL_H}
+            className="mx-auto block"
+            style={{ overflow: "visible" }}
+          >
+            {/* Strand curves */}
+            <polyline
+              points={strand0.map((n) => `${n.x},${n.y}`).join(" ")}
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="1.5"
+              strokeOpacity="0.3"
+              strokeDasharray="4 3"
+            />
+            <polyline
+              points={strand1.map((n) => `${n.x},${n.y}`).join(" ")}
+              fill="none"
+              stroke="#06b6d4"
+              strokeWidth="1.5"
+              strokeOpacity="0.3"
+              strokeDasharray="4 3"
+            />
+            {/* Rungs */}
+            {rungs.map((rung, i) =>
+              rung ? (
+                <line
+                  key={i}
+                  x1={rung.x1}
+                  y1={rung.y1}
+                  x2={rung.x2}
+                  y2={rung.y2}
+                  stroke="#3f3f46"
+                  strokeWidth="1"
+                  strokeOpacity="0.5"
+                />
+              ) : null
+            )}
+            {/* Nodes */}
+            {nodePositions.map(({ node, x, y }) => (
+              <HelixNode key={node.id} node={node} x={x} y={y} />
+            ))}
+          </svg>
+        </div>
+      </div>
+      <style>{`
+        @keyframes helixScroll {
+          0% { transform: translateY(0); }
+          100% { transform: translateY(-${NODE_SPACING * 10}px); }
+        }
+      `}</style>
     </div>
   );
 }
 
 // ─── Advanced Terminal ────────────────────────────────────────────────────────
 
-interface AdvancedTerminalProps {
-  lines: TerminalLine[];
-  isRunning: boolean;
-  filterLevel: string;
-  onFilterChange: (level: string) => void;
-}
+function AdvancedTerminal() {
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [lineCounter, setLineCounter] = useState(0);
+  const logEndRef = useRef<HTMLDivElement>(null);
+  const counterRef = useRef(0);
 
-const FILTER_LEVELS = ["ALL", "PASS", "FAIL", "WARN", "PERF", "INFO", "DEBUG"];
-
-function AdvancedTerminal({ lines, isRunning, filterLevel, onFilterChange }: AdvancedTerminalProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [autoScroll, setAutoScroll] = useState(true);
-
-  const filteredLines = filterLevel === "ALL" ? lines : lines.filter((l) => l.level === filterLevel);
+  const addLine = useCallback(() => {
+    const template = LOG_TEMPLATES[Math.floor(Math.random() * LOG_TEMPLATES.length)];
+    const ts = getNow();
+    const { level, payload } = template(ts);
+    const id = ++counterRef.current;
+    setLines((prev) => {
+      const next = [...prev, { id, timestamp: ts, level, payload }];
+      return next.length > 300 ? next.slice(-300) : next;
+    });
+    setLineCounter(id);
+  }, []);
 
   useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [filteredLines, autoScroll]);
+    if (paused) return;
+    const interval = setInterval(addLine, 800);
+    return () => clearInterval(interval);
+  }, [paused, addLine]);
 
-  const handleScroll = () => {
-    if (!scrollRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollRef.current;
-    setAutoScroll(scrollHeight - scrollTop - clientHeight < 40);
+  useEffect(() => {
+    if (!paused) {
+      logEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [lines, paused]);
+
+  const handleClear = () => {
+    setLines([]);
+    counterRef.current = 0;
+    setLineCounter(0);
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#09090b] border border-zinc-800/60 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.6)]">
-      {/* Terminal header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-800/60 bg-zinc-900/60 flex-shrink-0">
+    <div className="rounded-xl border border-zinc-800 overflow-hidden bg-black/90">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-800 bg-zinc-900/80">
         <div className="flex items-center gap-2">
           <div className="flex gap-1.5">
             <div className="w-3 h-3 rounded-full bg-red-500/80" />
             <div className="w-3 h-3 rounded-full bg-amber-500/80" />
             <div className="w-3 h-3 rounded-full bg-emerald-500/80" />
           </div>
-          <span className="text-xs font-mono text-zinc-400 ml-2">
-            qe-stream — playwright + jmeter + api
+          <span className="font-mono text-xs text-zinc-400 ml-2 tracking-widest uppercase">
+            ADVANCED TERMINAL — LIVE STREAM
           </span>
-          {isRunning && (
-            <span className="flex items-center gap-1 text-xs font-mono text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              LIVE
-            </span>
-          )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-zinc-600">{filteredLines.length} lines</span>
+          <span className="font-mono text-xs text-zinc-600">
+            {lineCounter} lines
+          </span>
           <button
-            onClick={() => setAutoScroll((v) => !v)}
-            className={`text-xs font-mono px-2 py-0.5 rounded border transition-colors duration-200 ${
-              autoScroll
-                ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10"
-                : "border-zinc-700 text-zinc-500 hover:text-zinc-300"
-            }`}
+            onClick={() => setPaused((p) => !p)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 transition-colors text-xs font-mono text-zinc-300"
           >
-            {autoScroll ? "AUTO" : "MANUAL"}
+            {paused ? (
+              <><Play className="w-3 h-3 text-emerald-400" /> Resume</>
+            ) : (
+              <><Pause className="w-3 h-3 text-amber-400" /> Pause</>
+            )}
+          </button>
+          <button
+            onClick={handleClear}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 transition-colors text-xs font-mono text-zinc-300"
+          >
+            <RotateCcw className="w-3 h-3" /> Clear
+          </button>
+          <button className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 transition-colors text-xs font-mono text-zinc-300">
+            <Download className="w-3 h-3" /> Export
           </button>
         </div>
       </div>
 
-      {/* Filter bar */}
-      <div className="flex items-center gap-1.5 px-4 py-2 border-b border-zinc-800/40 bg-zinc-900/30 flex-shrink-0 overflow-x-auto">
-        <Filter className="w-3 h-3 text-zinc-600 flex-shrink-0" />
-        {FILTER_LEVELS.map((lvl) => (
-          <button
-            key={lvl}
-            onClick={() => onFilterChange(lvl)}
-            className={`text-xs font-mono px-2 py-0.5 rounded border transition-all duration-200 flex-shrink-0 ${
-              filterLevel === lvl
-                ? getLevelBg(lvl as TerminalLine["level"])
-                : "border-zinc-800 text-zinc-600 hover:text-zinc-400 hover:border-zinc-700"
-            }`}
-          >
-            {lvl}
-          </button>
-        ))}
-      </div>
-
-      {/* Log lines */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto font-mono text-xs leading-relaxed p-3 space-y-0.5 scrollbar-thin"
-        style={{ scrollbarWidth: "thin", scrollbarColor: "#27272a transparent" }}
-      >
-        <AnimatePresence initial={false}>
-          {filteredLines.slice(-200).map((line) => (
-            <motion.div
-              key={line.id}
-              initial={{ opacity: 0, x: -8 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex items-start gap-2 py-0.5 hover:bg-zinc-800/20 rounded px-1 group"
-            >
-              <span className="text-zinc-700 flex-shrink-0 select-none">{line.timestamp}</span>
-              <span className={`flex-shrink-0 px-1.5 py-0 rounded border text-[10px] leading-4 ${getLevelBg(line.level)}`}>
-                {line.level}
-              </span>
-              <span className={`break-all ${getLevelColor(line.level)}`}>{line.message}</span>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-        {filteredLines.length === 0 && (
-          <div className="flex items-center justify-center h-32 text-zinc-600">
-            No {filterLevel !== "ALL" ? filterLevel : ""} entries yet
-          </div>
+      {/* Log area */}
+      <div className="max-h-[400px] overflow-y-auto p-3 space-y-0.5 font-mono text-xs">
+        {lines.length === 0 && (
+          <div className="text-zinc-600 py-8 text-center">Waiting for log stream...</div>
         )}
+        {lines.map((line) => (
+          <div
+            key={line.id}
+            className={`flex gap-2 items-start px-2 py-0.5 rounded border ${LEVEL_BG[line.level]} transition-all duration-200`}
+          >
+            <span className="text-zinc-600 shrink-0 select-none">{line.timestamp}</span>
+            <span className={`shrink-0 font-bold w-10 ${LEVEL_COLORS[line.level]}`}>
+              {line.level}
+            </span>
+            <span className="text-zinc-300 break-all leading-relaxed">{line.payload}</span>
+          </div>
+        ))}
+        <div ref={logEndRef} />
       </div>
 
-      {/* Terminal footer */}
-      <div className="flex items-center justify-between px-4 py-2 border-t border-zinc-800/40 bg-zinc-900/40 flex-shrink-0">
-        <span className="text-xs font-mono text-zinc-600">
-          $ playwright test --workers=4 --reporter=allure
-        </span>
-        <span className="text-xs font-mono text-zinc-700">
-          {filteredLines.length} / {lines.length}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// ─── Stat Card ────────────────────────────────────────────────────────────────
-
-const statCardVariants: Variants = {
-  hidden: { opacity: 0, y: 20, scale: 0.95 },
-  visible: (i: number) => ({
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: { duration: 0.5, ease: "easeOut", delay: i * 0.08 },
-  }),
-};
-
-interface StatCardProps {
-  label: string;
-  value: string | number;
-  icon: React.ElementType;
-  color: string;
-  index: number;
-  delta?: string;
-}
-
-function StatCard({ label, value, icon: Icon, color, index, delta }: StatCardProps) {
-  return (
-    <motion.div
-      custom={index}
-      variants={statCardVariants}
-      initial="hidden"
-      animate="visible"
-      whileHover={{ scale: 1.02, y: -2 }}
-      className="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 flex items-center gap-4 shadow-[0_1px_2px_rgba(0,0,0,0.2),0_4px_16px_-4px_rgba(0,0,0,0.4)] hover:border-zinc-700/60 transition-all duration-300"
-    >
-      <div className={`p-2.5 rounded-lg bg-zinc-800/60 ${color}`}>
-        <Icon className="w-5 h-5" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="text-xs font-mono text-zinc-500 tracking-wider uppercase">{label}</div>
-        <div className={`text-xl font-mono font-bold ${color} mt-0.5`}>{value}</div>
-      </div>
-      {delta && (
-        <div className="text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
-          {delta}
+      {/* Status bar */}
+      <div className="flex items-center justify-between px-4 py-1.5 border-t border-zinc-800 bg-zinc-900/60">
+        <div className="flex items-center gap-3">
+          <div className={`w-1.5 h-1.5 rounded-full ${paused ? "bg-amber-400" : "bg-emerald-400 animate-pulse"}`} />
+          <span className="font-mono text-xs text-zinc-500">
+            {paused ? "PAUSED" : "STREAMING"}
+          </span>
         </div>
-      )}
-    </motion.div>
-  );
-}
-
-// ─── Test Suite Table ─────────────────────────────────────────────────────────
-
-interface SuiteRow {
-  id: string;
-  suite: string;
-  tests: number;
-  passed: number;
-  failed: number;
-  skipped: number;
-  duration: string;
-  coverage: number;
-  status: "passing" | "failing" | "running";
-}
-
-const SUITE_DATA: SuiteRow[] = [
-  { id: "s1", suite: "E2E — Auth & Onboarding", tests: 48, passed: 47, failed: 1, skipped: 0, duration: "4m 12s", coverage: 98, status: "passing" },
-  { id: "s2", suite: "E2E — Marketplace Search", tests: 62, passed: 62, failed: 0, skipped: 0, duration: "6m 38s", coverage: 100, status: "passing" },
-  { id: "s3", suite: "API — Dataset CRUD", tests: 91, passed: 88, failed: 3, skipped: 0, duration: "2m 54s", coverage: 97, status: "failing" },
-  { id: "s4", suite: "API — Payment Gateway", tests: 34, passed: 34, failed: 0, skipped: 0, duration: "1m 47s", coverage: 100, status: "passing" },
-  { id: "s5", suite: "Performance — Load 10k", tests: 12, passed: 11, failed: 0, skipped: 1, duration: "18m 22s", coverage: 92, status: "running" },
-  { id: "s6", suite: "E2E — Data Export Flows", tests: 29, passed: 28, failed: 1, skipped: 0, duration: "3m 05s", coverage: 97, status: "failing" },
-  { id: "s7", suite: "API — Webhooks & Events", tests: 41, passed: 41, failed: 0, skipped: 0, duration: "1m 33s", coverage: 100, status: "passing" },
-  { id: "s8", suite: "E2E — Admin Dashboard", tests: 55, passed: 53, failed: 2, skipped: 0, duration: "5m 48s", coverage: 96, status: "running" },
-];
-
-function SuiteStatusBadge({ status }: { status: SuiteRow["status"] }) {
-  const map = {
-    passing: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
-    failing: "bg-red-500/10 text-red-400 border-red-500/20",
-    running: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  };
-  return (
-    <span className={`text-xs font-mono px-2 py-0.5 rounded border ${map[status]} flex items-center gap-1.5`}>
-      {status === "running" && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />}
-      {status.toUpperCase()}
-    </span>
-  );
-}
-
-function CoverageBar({ value }: { value: number }) {
-  const color = value >= 98 ? "bg-emerald-500" : value >= 90 ? "bg-amber-500" : "bg-red-500";
-  return (
-    <div className="flex items-center gap-2">
-      <div className="flex-1 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-        <motion.div
-          className={`h-full rounded-full ${color}`}
-          initial={{ width: 0 }}
-          animate={{ width: `${value}%` }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
-        />
+        <div className="flex gap-4">
+          {(["INFO", "PASS", "FAIL", "WARN", "PERF", "DEBUG"] as LogLevel[]).map((lvl) => (
+            <span key={lvl} className={`font-mono text-xs ${LEVEL_COLORS[lvl]}`}>
+              {lvl}: {lines.filter((l) => l.level === lvl).length}
+            </span>
+          ))}
+        </div>
       </div>
-      <span className="text-xs font-mono text-zinc-400 w-8 text-right">{value}%</span>
     </div>
+  );
+}
+
+// ─── Pause icon (not in lucide bundle used above) ─────────────────────────────
+
+function Pause({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+    </svg>
   );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AutomationPage() {
-  const [nodes, setNodes] = useState<TestNode[]>(buildInitialNodes);
-  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([]);
-  const [isRunning, setIsRunning] = useState(false);
-  const [filterLevel, setFilterLevel] = useState("ALL");
-  const [passedCount, setPassedCount] = useState(312);
-  const [failedCount, setFailedCount] = useState(4);
-  const [totalRuns, setTotalRuns] = useState(316);
-  const [avgDuration, setAvgDuration] = useState("4m 38s");
-  const [lineCounter, setLineCounter] = useState(0);
-  const [mounted, setMounted] = useState(false);
+  const [tests, setTests] = useState<TestNode[]>(INITIAL_TESTS);
+  const [filter, setFilter] = useState<FilterStatus>("all");
+  const [totalLines] = useState(0);
 
-  const lineCounterRef = useRef(0);
-  const nodeIndexRef = useRef(0);
-  const runIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const nodeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
+  // Cycle node statuses over time
   useEffect(() => {
-    setMounted(true);
+    const interval = setInterval(() => {
+      setTests((prev) =>
+        prev.map((t) => {
+          if (Math.random() > 0.85) {
+            const roll = Math.random();
+            let next: NodeStatus;
+            if (t.status === "executing") {
+              next = roll > 0.3 ? "passed" : "failed";
+            } else if (t.status === "idle") {
+              next = "executing";
+            } else {
+              next = roll > 0.7 ? "executing" : t.status;
+            }
+            return {
+              ...t,
+              status: next,
+              duration: next === "passed" || next === "failed" ? Math.floor(Math.random() * 2000 + 200) : 0,
+              lastRun: next === "executing" ? "now" : `${Math.floor(Math.random() * 10 + 1)}s ago`,
+            };
+          }
+          return t;
+        })
+      );
+    }, 2200);
+    return () => clearInterval(interval);
   }, []);
 
-  const addTerminalLine = useCallback((level: TerminalLine["level"], message: string) => {
-    const now = new Date();
-    const ts = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}.${String(now.getMilliseconds()).padStart(3, "0")}`;
-    lineCounterRef.current += 1;
-    const id = lineCounterRef.current;
-    setLineCounter(id);
-    setTerminalLines((prev) => {
-      const next = [...prev, { id, timestamp: ts, level, message }];
-      return next.length > 500 ? next.slice(-500) : next;
-    });
-  }, []);
+  const passed = tests.filter((t) => t.status === "passed").length;
+  const failed = tests.filter((t) => t.status === "failed").length;
+  const executing = tests.filter((t) => t.status === "executing").length;
+  const total = tests.length;
+  const passRate = total > 0 ? ((passed / total) * 100).toFixed(1) : "0.0";
+  const avgDuration =
+    tests.filter((t) => t.duration > 0).length > 0
+      ? Math.round(
+          tests.filter((t) => t.duration > 0).reduce((s, t) => s + t.duration, 0) /
+            tests.filter((t) => t.duration > 0).length
+        )
+      : 0;
+  const flakinessRate = ((failed / total) * 100).toFixed(1);
 
-  const cycleNode = useCallback(() => {
-    const idx = nodeIndexRef.current % 20;
-    nodeIndexRef.current += 1;
+  const filteredTests = tests.filter((t) => {
+    if (filter === "all") return true;
+    if (filter === "executing") return t.status === "executing";
+    return t.status === filter;
+  });
 
-    setNodes((prev) => {
-      const next = [...prev];
-      const node = { ...next[idx] };
-      if (node.status === "idle" || node.status === "failed") {
-        node.status = "executing";
-      } else if (node.status === "executing") {
-        const roll = Math.random();
-        if (roll > 0.12) {
-          node.status = "passed";
-          setPassedCount((p) => p + 1);
-          setTotalRuns((t) => t + 1);
-        } else {
-          node.status = "failed";
-          setFailedCount((f) => f + 1);
-          setTotalRuns((t) => t + 1);
-        }
-      } else {
-        node.status = "executing";
-      }
-      next[idx] = node;
-      return next;
-    });
-  }, []);
-
-  const startRun = useCallback(() => {
-    if (isRunning) return;
-    setIsRunning(true);
-
-    // Terminal stream
-    runIntervalRef.current = setInterval(() => {
-      const template = TERMINAL_TEMPLATES[Math.floor(Math.random() * TERMINAL_TEMPLATES.length)];
-      const now = new Date();
-      const ts = now.toISOString();
-      const raw = template(ts);
-      let level: TerminalLine["level"] = "INFO";
-      if (raw.includes('"level":"PASS"')) level = "PASS";
-      else if (raw.includes('"level":"FAIL"')) level = "FAIL";
-      else if (raw.includes('"level":"WARN"')) level = "WARN";
-      else if (raw.includes('"level":"PERF"')) level = "PERF";
-      else if (raw.includes('"level":"DEBUG"')) level = "DEBUG";
-      addTerminalLine(level, raw.replace(/"level":"[A-Z]+"[,]?/, "").replace(/^{/, "").replace(/}$/, "").trim());
-    }, 280);
-
-    // Node cycling
-    nodeIntervalRef.current = setInterval(cycleNode, 600);
-  }, [isRunning, addTerminalLine, cycleNode]);
-
-  const stopRun = useCallback(() => {
-    setIsRunning(false);
-    if (runIntervalRef.current) clearInterval(runIntervalRef.current);
-    if (nodeIntervalRef.current) clearInterval(nodeIntervalRef.current);
-    runIntervalRef.current = null;
-    nodeIntervalRef.current = null;
-  }, []);
-
-  const resetRun = useCallback(() => {
-    stopRun();
-    setNodes(buildInitialNodes());
-    setTerminalLines([]);
-    lineCounterRef.current = 0;
-    nodeIndexRef.current = 0;
-    setLineCounter(0);
-  }, [stopRun]);
-
-  useEffect(() => {
-    return () => {
-      if (runIntervalRef.current) clearInterval(runIntervalRef.current);
-      if (nodeIntervalRef.current) clearInterval(nodeIntervalRef.current);
-    };
-  }, []);
-
-  const passRate = totalRuns > 0 ? ((passedCount / totalRuns) * 100).toFixed(1) : "0.0";
+  const metrics: MetricCard[] = [
+    {
+      label: "Total Scenarios",
+      value: String(total),
+      sub: `${executing} executing`,
+      color: "text-cyan-400",
+      icon: <Layers className="w-5 h-5 text-cyan-400" />,
+    },
+    {
+      label: "Pass Rate",
+      value: `${passRate}%`,
+      sub: `${passed} passed`,
+      color: "text-emerald-400",
+      icon: <CheckCircle className="w-5 h-5 text-emerald-400" />,
+    },
+    {
+      label: "Avg Duration",
+      value: `${avgDuration}ms`,
+      sub: "per test case",
+      color: "text-amber-400",
+      icon: <Clock className="w-5 h-5 text-amber-400" />,
+    },
+    {
+      label: "Flakiness Rate",
+      value: `${flakinessRate}%`,
+      sub: `${failed} failed`,
+      color: "text-red-400",
+      icon: <AlertTriangle className="w-5 h-5 text-red-400" />,
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100">
-      {/* Grid matrix overlay */}
-      <div
-        className="fixed inset-0 pointer-events-none z-0"
-        style={{
-          backgroundImage:
-            "linear-gradient(rgba(16,185,129,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(16,185,129,0.03) 1px, transparent 1px)",
-          backgroundSize: "40px 40px",
-        }}
-      />
+    <div className="min-h-screen bg-[#09090b] text-white">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
 
-      <div className="relative z-10 max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-16">
-
-        {/* ── Page Header ── */}
+        {/* ── Section 1: Page Header ── */}
         <motion.div
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
-          className="mb-10"
+          className="mb-12"
         >
-          <motion.div variants={fadeIn} className="flex items-center gap-2 mb-3">
-            <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase border border-emerald-500/20 bg-emerald-500/5 px-3 py-1 rounded-full">
-              High-Throughput Suite
-            </span>
-            <span className="text-xs font-mono text-zinc-600">/automation</span>
+          <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-4">
+            <div className="flex items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase">
+                Live Suite
+              </span>
+            </div>
+            <div className="flex items-center gap-2 px-3 py-1 rounded-full border border-amber-500/30 bg-amber-500/10">
+              <Activity className="w-3 h-3 text-amber-400" />
+              <span className="text-xs font-mono text-amber-400">{executing} executing</span>
+            </div>
           </motion.div>
 
           <motion.h1
             variants={fadeInUp}
-            className="text-3xl sm:text-4xl lg:text-5xl font-mono font-bold tracking-tight text-balance"
+            className="text-4xl sm:text-5xl font-bold tracking-tight mb-3"
           >
-            <span className="text-zinc-100">Automation</span>{" "}
-            <span className="text-emerald-400">Command Suite</span>
+            <span className="text-white">High-Throughput</span>{" "}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400">
+              Automation Suite
+            </span>
           </motion.h1>
 
-          <motion.p
-            variants={fadeInUp}
-            className="mt-3 text-zinc-400 font-mono text-sm leading-relaxed max-w-2xl"
-          >
-            Live BiHelixStream visualization of 20 concurrent test nodes cycling through execution states,
-            paired with a real-time JSON telemetry terminal streaming Playwright assertions, JMeter load
-            metrics, and Veridat API endpoint checks.
+          <motion.p variants={fadeInUp} className="text-zinc-400 font-mono text-sm max-w-2xl mb-6">
+            Real-time Playwright E2E orchestration for Veridat Data Marketplace — covering auth,
+            upload, payments, marketplace, chat, admin, and security flows.
           </motion.p>
 
-          {/* Controls */}
-          <motion.div variants={fadeInUp} className="flex items-center gap-3 mt-6 flex-wrap">
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={startRun}
-              disabled={isRunning}
-              className="flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-emerald-900 disabled:text-emerald-700 text-black font-mono text-sm font-bold rounded-lg transition-all duration-200 shadow-[0_0_20px_rgba(16,185,129,0.3)]"
-            >
-              <Play className="w-4 h-4" />
-              {isRunning ? "RUNNING..." : "START RUN"}
-            </motion.button>
-
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={stopRun}
-              disabled={!isRunning}
-              className="flex items-center gap-2 px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-300 font-mono text-sm rounded-lg border border-zinc-700/60 transition-all duration-200"
-            >
-              <Square className="w-4 h-4" />
-              STOP
-            </motion.button>
-
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={resetRun}
-              className="flex items-center gap-2 px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono text-sm rounded-lg border border-zinc-700/60 transition-all duration-200"
-            >
-              <RotateCcw className="w-4 h-4" />
-              RESET
-            </motion.button>
-
-            <div className="flex items-center gap-2 ml-auto">
-              <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"}`} />
-              <span className="text-xs font-mono text-zinc-500">
-                {isRunning ? "Suite active — streaming telemetry" : "Suite idle — press START RUN"}
-              </span>
+          {/* Live stats bar */}
+          <motion.div
+            variants={fadeInUp}
+            className="flex flex-wrap gap-4 items-center font-mono text-sm"
+          >
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-zinc-500" />
+              <span className="text-zinc-400">Total:</span>
+              <span className="text-white font-bold">{total}</span>
+            </div>
+            <div className="w-px h-4 bg-zinc-700" />
+            <div className="flex items-center gap-2">
+              <CheckCircle className="w-4 h-4 text-emerald-400" />
+              <span className="text-zinc-400">Passed:</span>
+              <span className="text-emerald-400 font-bold">{passed}</span>
+            </div>
+            <div className="w-px h-4 bg-zinc-700" />
+            <div className="flex items-center gap-2">
+              <XCircle className="w-4 h-4 text-red-400" />
+              <span className="text-zinc-400">Failed:</span>
+              <span className="text-red-400 font-bold">{failed}</span>
+            </div>
+            <div className="w-px h-4 bg-zinc-700" />
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-400" />
+              <span className="text-zinc-400">Executing:</span>
+              <span className="text-amber-400 font-bold">{executing}</span>
             </div>
           </motion.div>
         </motion.div>
 
-        {/* ── Stat Cards ── */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
-          <StatCard label="Total Runs" value={totalRuns.toLocaleString("en-US")} icon={Layers} color="text-zinc-300" index={0} />
-          <StatCard label="Passed" value={passedCount.toLocaleString("en-US")} icon={CheckCircle} color="text-emerald-400" index={1} delta={`${passRate}%`} />
-          <StatCard label="Failed" value={failedCount.toLocaleString("en-US")} icon={XCircle} color="text-red-400" index={2} />
-          <StatCard label="Avg Duration" value={avgDuration} icon={Clock} color="text-amber-400" index={3} />
-        </div>
-
-        {/* ── 60/40 Split: Helix + Terminal ── */}
+        {/* ── Section 2 + 3: Helix + Terminal ── */}
         <motion.div
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
-          className="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-10"
-          style={{ minHeight: "560px" }}
+          className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-10"
         >
-          {/* BiHelixStream — 60% */}
+          {/* Bi-Helix Stream */}
           <motion.div
             variants={slideInLeft}
-            className="lg:col-span-3 relative bg-zinc-900/40 border border-zinc-800/60 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.3),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
-            style={{ minHeight: "520px" }}
+            className="rounded-xl border border-zinc-800 bg-zinc-900/60 backdrop-blur-sm overflow-hidden"
           >
-            {/* Header */}
-            <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-5 py-3 bg-gradient-to-b from-zinc-900/90 to-transparent">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800">
               <div className="flex items-center gap-2">
                 <GitBranch className="w-4 h-4 text-emerald-400" />
-                <span className="text-sm font-mono text-zinc-300 font-semibold">BiHelixStream</span>
-                <span className="text-xs font-mono text-zinc-600">— 20 test nodes</span>
+                <span className="font-mono text-sm text-white font-semibold tracking-wide">
+                  BI-HELIX STREAM
+                </span>
               </div>
+              {/* Legend */}
               <div className="flex items-center gap-3 text-xs font-mono">
-                <span className="flex items-center gap-1.5 text-amber-400">
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  Executing
-                </span>
-                <span className="flex items-center gap-1.5 text-emerald-400">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  Passed
-                </span>
-                <span className="flex items-center gap-1.5 text-red-400">
-                  <span className="w-2 h-2 rounded-full bg-red-400" />
-                  Failed
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  <span className="text-zinc-400">Executing</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                  <span className="text-zinc-400">Passed</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                  <span className="text-zinc-400">Failed</span>
+                </div>
               </div>
             </div>
-
-            {/* Canvas */}
-            {mounted && (
-              <div className="absolute inset-0">
-                <BiHelixStream nodes={nodes} />
-              </div>
-            )}
-
-            {/* Node status overlay */}
-            <div className="absolute bottom-0 left-0 right-0 z-10 px-5 py-4 bg-gradient-to-t from-zinc-900/90 to-transparent">
-              <div className="flex flex-wrap gap-1.5">
-                {nodes.map((node) => (
-                  <motion.div
-                    key={node.id}
-                    animate={{
-                      backgroundColor:
-                        node.status === "executing"
-                          ? "rgba(245,158,11,0.15)"
-                          : node.status === "passed"
-                          ? "rgba(16,185,129,0.1)"
-                          : node.status === "failed"
-                          ? "rgba(239,68,68,0.1)"
-                          : "rgba(39,39,42,0.4)",
-                      borderColor:
-                        node.status === "executing"
-                          ? "rgba(245,158,11,0.4)"
-                          : node.status === "passed"
-                          ? "rgba(16,185,129,0.3)"
-                          : node.status === "failed"
-                          ? "rgba(239,68,68,0.3)"
-                          : "rgba(63,63,70,0.3)",
-                    }}
-                    transition={{ duration: 0.3 }}
-                    className="text-[9px] font-mono px-1.5 py-0.5 rounded border truncate max-w-[120px]"
-                    title={node.name}
-                    style={{ color: getStatusColor(node.status) }}
-                  >
-                    {node.name.replace("test_", "")}
-                  </motion.div>
-                ))}
-              </div>
+            <div className="p-4" style={{ minHeight: 600 }}>
+              <BiHelixStream nodes={tests} />
             </div>
           </motion.div>
 
-          {/* AdvancedTerminal — 40% */}
-          <motion.div
-            variants={slideInRight}
-            className="lg:col-span-2"
-            style={{ minHeight: "520px" }}
-          >
-            <AdvancedTerminal
-              lines={terminalLines}
-              isRunning={isRunning}
-              filterLevel={filterLevel}
-              onFilterChange={setFilterLevel}
-            />
+          {/* Advanced Terminal */}
+          <motion.div variants={slideInRight} className="flex flex-col gap-4">
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 backdrop-blur-sm p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Terminal className="w-4 h-4 text-cyan-400" />
+                <span className="font-mono text-sm text-white font-semibold tracking-wide">
+                  ADVANCED TERMINAL
+                </span>
+              </div>
+              <AdvancedTerminal />
+            </div>
           </motion.div>
         </motion.div>
 
-        {/* ── Test Suite Table ── */}
-        <motion.div
-          variants={fadeInUp}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="mb-10"
-        >
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-3">
-              <Code2 className="w-5 h-5 text-emerald-400" />
-              <h2 className="text-lg font-mono font-bold text-zinc-100">Test Suite Registry</h2>
-              <span className="text-xs font-mono text-zinc-600 border border-zinc-800 px-2 py-0.5 rounded">
-                {SUITE_DATA.length} suites
-              </span>
-            </div>
-            <button className="flex items-center gap-2 text-xs font-mono text-zinc-500 hover:text-zinc-300 border border-zinc-800 hover:border-zinc-700 px-3 py-1.5 rounded-lg transition-all duration-200">
-              <Download className="w-3.5 h-3.5" />
-              Export Report
-            </button>
-          </div>
-
-          <div className="bg-zinc-900/40 border border-zinc-800/60 rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.2),0_8px_24px_-8px_rgba(0,0,0,0.4)]">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs font-mono">
-                <thead>
-                  <tr className="border-b border-zinc-800/60 bg-zinc-900/60">
-                    <th className="text-left px-5 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Suite</th>
-                    <th className="text-right px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Tests</th>
-                    <th className="text-right px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Passed</th>
-                    <th className="text-right px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Failed</th>
-                    <th className="text-right px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Duration</th>
-                    <th className="px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold min-w-[140px]">Coverage</th>
-                    <th className="text-center px-4 py-3 text-zinc-500 tracking-wider uppercase font-semibold">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {SUITE_DATA.map((row, i) => (
-                    <motion.tr
-                      key={row.id}
-                      initial={{ opacity: 0, x: -12 }}
-                      whileInView={{ opacity: 1, x: 0 }}
-                      viewport={{ once: true }}
-                      transition={{ duration: 0.4, delay: i * 0.05 }}
-                      className="border-b border-zinc-800/30 hover:bg-zinc-800/20 transition-colors duration-150"
-                    >
-                      <td className="px-5 py-3.5 text-zinc-300 font-medium">{row.suite}</td>
-                      <td className="px-4 py-3.5 text-right text-zinc-400">{row.tests}</td>
-                      <td className="px-4 py-3.5 text-right text-emerald-400">{row.passed}</td>
-                      <td className="px-4 py-3.5 text-right text-red-400">{row.failed > 0 ? row.failed : <span className="text-zinc-700">—</span>}</td>
-                      <td className="px-4 py-3.5 text-right text-zinc-400">{row.duration}</td>
-                      <td className="px-4 py-3.5">
-                        <CoverageBar value={row.coverage} />
-                      </td>
-                      <td className="px-4 py-3.5 text-center">
-                        <SuiteStatusBadge status={row.status} />
-                      </td>
-                    </motion.tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* ── Framework Cards ── */}
+        {/* ── Section 4: Suite Metrics ── */}
         <motion.div
           variants={staggerContainer}
           initial="hidden"
@@ -881,101 +619,190 @@ export default function AutomationPage() {
           viewport={{ once: true, margin: "-60px" }}
           className="mb-10"
         >
-          <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-6">
-            <Zap className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-lg font-mono font-bold text-zinc-100">Automation Stack</h2>
-          </motion.div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {[
-              {
-                name: "Playwright",
-                role: "E2E Automation",
-                desc: "400+ test scenarios across Chromium, Firefox, and WebKit. Parallel execution with 4 workers reduces regression cycle from 8h to 45min.",
-                metrics: [{ label: "Tests", value: "400+" }, { label: "Workers", value: "4" }, { label: "Pass Rate", value: "98.7%" }],
-                color: "emerald",
-                icon: "PW",
-              },
-              {
-                name: "JMeter",
-                role: "Performance Testing",
-                desc: "Load test plans sustaining 10,000 concurrent users on Veridat API. Ramp-up profiles, think-time simulation, and distributed execution.",
-                metrics: [{ label: "Peak VUs", value: "10k" }, { label: "P99", value: "< 200ms" }, { label: "Error Rate", value: "< 0.1%" }],
-                color: "amber",
-                icon: "JM",
-              },
-              {
-                name: "Postman + REST Assured",
-                role: "API Contract Testing",
-                desc: "Schema validation, contract testing, and automated regression for 60+ Veridat API endpoints. Integrated into GitHub Actions on every PR.",
-                metrics: [{ label: "Endpoints", value: "60+" }, { label: "Assertions", value: "340+" }, { label: "Avg Latency", value: "38ms" }],
-                color: "cyan",
-                icon: "API",
-              },
-            ].map((fw, i) => (
+          <motion.h2
+            variants={fadeInUp}
+            className="text-lg font-mono font-semibold text-zinc-300 mb-4 tracking-widest uppercase"
+          >
+            Suite Metrics
+          </motion.h2>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {metrics.map((m, i) => (
               <motion.div
-                key={fw.name}
-                variants={scaleIn}
-                custom={i}
-                whileHover={{ y: -4, scale: 1.01 }}
-                className="bg-zinc-900/50 border border-zinc-800/60 rounded-xl p-5 hover:border-zinc-700/60 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.2),0_4px_16px_-4px_rgba(0,0,0,0.4)]"
+                key={m.label}
+                variants={springScale}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 backdrop-blur-sm p-5 flex flex-col gap-3"
               >
-                <div className="flex items-start gap-4 mb-4">
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-xs font-mono font-bold bg-${fw.color}-500/10 border border-${fw.color}-500/20 text-${fw.color}-400 flex-shrink-0`}>
-                    {fw.icon}
-                  </div>
-                  <div>
-                    <div className="text-sm font-mono font-bold text-zinc-100">{fw.name}</div>
-                    <div className={`text-xs font-mono text-${fw.color}-400`}>{fw.role}</div>
-                  </div>
+                <div className="flex items-center justify-between">
+                  {m.icon}
+                  <span className="text-xs font-mono text-zinc-600 uppercase tracking-widest">
+                    {m.label}
+                  </span>
                 </div>
-                <p className="text-xs text-zinc-500 leading-relaxed mb-4">{fw.desc}</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {fw.metrics.map((m) => (
-                    <div key={m.label} className="bg-zinc-800/40 rounded-lg p-2 text-center">
-                      <div className={`text-sm font-mono font-bold text-${fw.color}-400`}>{m.value}</div>
-                      <div className="text-[10px] font-mono text-zinc-600 mt-0.5">{m.label}</div>
-                    </div>
-                  ))}
+                <div>
+                  <div className={`text-3xl font-bold font-mono ${m.color}`}>{m.value}</div>
+                  <div className="text-xs text-zinc-500 font-mono mt-1">{m.sub}</div>
                 </div>
               </motion.div>
             ))}
           </div>
         </motion.div>
 
-        {/* ── CI/CD Integration Banner ── */}
+        {/* ── Section 5: Test Case Table ── */}
         <motion.div
-          variants={fadeInUp}
+          variants={staggerContainer}
           initial="hidden"
           whileInView="visible"
-          viewport={{ once: true, margin: "-40px" }}
-          className="relative bg-gradient-to-r from-emerald-950/40 via-zinc-900/60 to-zinc-900/40 border border-emerald-500/15 rounded-xl p-6 overflow-hidden"
+          viewport={{ once: true, margin: "-60px" }}
         >
-          <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
-                <Activity className="w-6 h-6 text-emerald-400" />
-              </div>
-              <div>
-                <div className="text-sm font-mono font-bold text-zinc-100">GitHub Actions CI/CD Pipeline</div>
-                <div className="text-xs font-mono text-zinc-500 mt-0.5">
-                  Playwright + Allure reporting integrated on every pull request. Parallel matrix across 3 browsers.
+          <motion.div
+            variants={fadeInUp}
+            className="flex items-center justify-between mb-4"
+          >
+            <h2 className="text-lg font-mono font-semibold text-zinc-300 tracking-widest uppercase">
+              Test Case Registry
+            </h2>
+            {/* Filter buttons */}
+            <div className="flex items-center gap-2">
+              {(["all", "passed", "failed", "executing"] as FilterStatus[]).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  className={`px-3 py-1 rounded-lg text-xs font-mono border transition-all duration-200 ${
+                    filter === f
+                      ? f === "passed"
+                        ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-400"
+                        : f === "failed"
+                        ? "bg-red-500/20 border-red-500/50 text-red-400"
+                        : f === "executing"
+                        ? "bg-amber-500/20 border-amber-500/50 text-amber-400"
+                        : "bg-zinc-700 border-zinc-600 text-white"
+                      : "bg-transparent border-zinc-700 text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {f.charAt(0).toUpperCase() + f.slice(1)}
+                  {f !== "all" && (
+                    <span className="ml-1.5 opacity-70">
+                      ({tests.filter((t) => (f === "executing" ? t.status === "executing" : t.status === f)).length})
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+
+          <motion.div
+            variants={fadeIn}
+            className="rounded-xl border border-zinc-800 bg-zinc-900/60 backdrop-blur-sm overflow-hidden"
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm font-mono">
+                <thead>
+                  <tr className="border-b border-zinc-800 bg-zinc-900/80">
+                    <th className="text-left px-4 py-3 text-xs text-zinc-500 uppercase tracking-widest font-semibold">
+                      Test Name
+                    </th>
+                    <th className="text-left px-4 py-3 text-xs text-zinc-500 uppercase tracking-widest font-semibold">
+                      Suite
+                    </th>
+                    <th className="text-left px-4 py-3 text-xs text-zinc-500 uppercase tracking-widest font-semibold">
+                      Status
+                    </th>
+                    <th className="text-left px-4 py-3 text-xs text-zinc-500 uppercase tracking-widest font-semibold">
+                      Duration
+                    </th>
+                    <th className="text-left px-4 py-3 text-xs text-zinc-500 uppercase tracking-widest font-semibold">
+                      Last Run
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <AnimatePresence mode="popLayout">
+                    {filteredTests.map((test, i) => (
+                      <motion.tr
+                        key={test.id}
+                        layout
+                        initial={{ opacity: 0, y: -8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 8 }}
+                        transition={{ type: "spring", stiffness: 100, damping: 15, delay: i * 0.02 }}
+                        className="border-b border-zinc-800/60 hover:bg-zinc-800/30 transition-colors duration-150"
+                      >
+                        <td className="px-4 py-3">
+                          <span className="text-zinc-200 text-xs">{test.name}</span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-400 text-xs">
+                            {test.suite}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={`w-2 h-2 rounded-full ${
+                                test.status === "passed"
+                                  ? "bg-emerald-400"
+                                  : test.status === "failed"
+                                  ? "bg-red-400"
+                                  : test.status === "executing"
+                                  ? "bg-amber-400 animate-pulse"
+                                  : "bg-zinc-600"
+                              }`}
+                            />
+                            <span
+                              className={`text-xs capitalize ${
+                                test.status === "passed"
+                                  ? "text-emerald-400"
+                                  : test.status === "failed"
+                                  ? "text-red-400"
+                                  : test.status === "executing"
+                                  ? "text-amber-400"
+                                  : "text-zinc-500"
+                              }`}
+                            >
+                              {test.status}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="text-zinc-400 text-xs">
+                            {test.duration > 0 ? `${test.duration}ms` : "—"}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="text-zinc-500 text-xs">{test.lastRun}</span>
+                        </td>
+                      </motion.tr>
+                    ))}
+                  </AnimatePresence>
+                </tbody>
+              </table>
+              {filteredTests.length === 0 && (
+                <div className="py-12 text-center text-zinc-600 font-mono text-sm">
+                  No tests match the current filter.
                 </div>
-              </div>
+              )}
             </div>
-            <div className="flex items-center gap-3 flex-shrink-0">
-              <div className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-4 py-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-xs font-mono text-emerald-400 font-semibold">Pipeline Healthy</span>
-              </div>
-              <div className="text-xs font-mono text-zinc-600 border border-zinc-800 px-3 py-2 rounded-lg">
-                Last run: 2m ago
-              </div>
-            </div>
-          </div>
+          </motion.div>
         </motion.div>
 
+        {/* Footer note */}
+        <motion.div
+          variants={fadeIn}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true }}
+          className="mt-10 pt-6 border-t border-zinc-800/60 flex items-center justify-between"
+        >
+          <div className="flex items-center gap-2">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-mono text-xs text-zinc-500">
+              Playwright E2E · Veridat Data Marketplace · {CANDIDATE_NAME} @ {CANDIDATE_COMPANY}
+            </span>
+          </div>
+          <span className="font-mono text-xs text-zinc-600">
+            {CANDIDATE_ROLE}
+          </span>
+        </motion.div>
       </div>
     </div>
   );

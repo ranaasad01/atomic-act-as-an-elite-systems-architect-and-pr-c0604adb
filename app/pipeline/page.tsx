@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence, type Variants } from "framer-motion";
-import { Activity, AlertTriangle, CheckCircle, XCircle, Clock, Zap, Shield, Terminal, Cpu, Wifi, Timer, Play, RotateCcw, ChevronRight, AlertCircle, Layers, GitBranch, Lock, FlaskConical, Bug, Radio } from 'lucide-react';
-import { fadeInUp, staggerContainer, scaleIn, fadeIn } from "@/lib/motion";
+import { motion, AnimatePresence } from "framer-motion";
+import { Activity, AlertTriangle, CheckCircle, XCircle, Clock, Zap, Shield, Terminal, Cpu, Wifi, Play, RotateCcw, ChevronRight, AlertCircle, Layers, GitBranch, Lock, Bug, Radio, FlaskConical, TrendingUp, TrendingDown } from 'lucide-react';
+import { fadeInUp, staggerContainer, scaleIn, fadeIn, slideInLeft, slideInRight } from "@/lib/motion";
 import { CANDIDATE_NAME, CANDIDATE_COMPANY } from "@/lib/data";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -15,8 +15,9 @@ interface PipelineStage {
   label: string;
   sublabel: string;
   icon: React.ReactNode;
-  duration: number;
+  duration: number; // ms
   status: StageStatus;
+  elapsed: number;
   metrics: { label: string; value: string }[];
 }
 
@@ -43,8 +44,9 @@ const INITIAL_STAGES: PipelineStage[] = [
     label: "Lint & Format",
     sublabel: "ESLint + Prettier",
     icon: <Layers className="w-4 h-4" />,
-    duration: 1200,
+    duration: 1800,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Rules", value: "247" },
       { label: "Files", value: "183" },
@@ -55,8 +57,9 @@ const INITIAL_STAGES: PipelineStage[] = [
     label: "Unit Tests",
     sublabel: "Jest + Coverage",
     icon: <FlaskConical className="w-4 h-4" />,
-    duration: 2400,
+    duration: 3200,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Suites", value: "64" },
       { label: "Coverage", value: "97.2%" },
@@ -67,8 +70,9 @@ const INITIAL_STAGES: PipelineStage[] = [
     label: "Mutation Score",
     sublabel: "Stryker JS",
     icon: <Bug className="w-4 h-4" />,
-    duration: 3800,
+    duration: 4800,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Mutants", value: "1,204" },
       { label: "Score", value: "89.4%" },
@@ -77,10 +81,11 @@ const INITIAL_STAGES: PipelineStage[] = [
   {
     id: "api",
     label: "API Integration",
-    sublabel: "REST Assured + Postman",
+    sublabel: "Postman + REST Assured",
     icon: <Radio className="w-4 h-4" />,
-    duration: 2800,
+    duration: 3600,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Endpoints", value: "142" },
       { label: "Contracts", value: "38" },
@@ -91,8 +96,9 @@ const INITIAL_STAGES: PipelineStage[] = [
     label: "E2E Playwright",
     sublabel: "Chromium + Firefox + WebKit",
     icon: <GitBranch className="w-4 h-4" />,
-    duration: 5200,
+    duration: 6400,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Scenarios", value: "412" },
       { label: "Browsers", value: "3" },
@@ -103,8 +109,9 @@ const INITIAL_STAGES: PipelineStage[] = [
     label: "Security Analysis",
     sublabel: "OWASP ZAP + Snyk",
     icon: <Lock className="w-4 h-4" />,
-    duration: 3200,
+    duration: 4200,
     status: "idle",
+    elapsed: 0,
     metrics: [
       { label: "Vectors", value: "89" },
       { label: "CVEs", value: "0 critical" },
@@ -145,537 +152,339 @@ const FAULT_TEMPLATES = [
   },
   {
     type: "DNS_CHAOS",
-    severity: "critical" as const,
+    severity: "high" as const,
     message: "DNS resolution failures injected for external dependencies",
-    impact: "Service discovery degraded, fallback cache activated",
+    impact: "Service discovery degraded, fallback DNS activated",
+  },
+  {
+    type: "DISK_IO_SATURATION",
+    severity: "medium" as const,
+    message: "Disk I/O saturation on log aggregation nodes",
+    impact: "Log pipeline backpressure, 2.1s write latency",
   },
 ];
 
-const severityColors: Record<string, string> = {
-  low: "text-blue-400 bg-blue-400/10 border-blue-400/30",
+const SEVERITY_COLORS: Record<string, string> = {
+  low: "text-emerald-400 bg-emerald-400/10 border-emerald-400/30",
   medium: "text-amber-400 bg-amber-400/10 border-amber-400/30",
   high: "text-orange-400 bg-orange-400/10 border-orange-400/30",
   critical: "text-red-400 bg-red-400/10 border-red-400/30",
 };
 
-const stageStatusColors: Record<StageStatus, string> = {
-  idle: "border-zinc-700 bg-zinc-900/50 text-zinc-500",
-  running: "border-emerald-500/60 bg-emerald-500/5 text-emerald-400",
-  passed: "border-emerald-500 bg-emerald-500/10 text-emerald-400",
-  failed: "border-red-500 bg-red-500/10 text-red-400",
-  skipped: "border-zinc-600 bg-zinc-800/50 text-zinc-600",
-};
+const LOG_TEMPLATES = [
+  (ts: string, chaos: ChaosParams) =>
+    `[${ts}] INFO  pipeline.orchestrator — Stage transition initiated, chaos_level=${Math.round((chaos.packetLoss + chaos.cpuStarvation) / 2)}%`,
+  (ts: string, chaos: ChaosParams) =>
+    `[${ts}] WARN  network.monitor — Packet loss detected: ${chaos.packetLoss.toFixed(1)}%, jitter: ${chaos.jitter.toFixed(0)}ms`,
+  (ts: string, chaos: ChaosParams) =>
+    `[${ts}] ERROR chaos.engine — CPU starvation active: ${chaos.cpuStarvation.toFixed(1)}% utilization`,
+  (ts: string) =>
+    `[${ts}] INFO  playwright.runner — Executing test suite: veridat_e2e_regression`,
+  (ts: string) =>
+    `[${ts}] PASS  api.contract — POST /api/v2/marketplace/search → 200 OK (42ms)`,
+  (ts: string) =>
+    `[${ts}] INFO  security.scanner — OWASP ZAP active scan: 0 critical, 2 medium findings`,
+  (ts: string) =>
+    `[${ts}] WARN  mutation.runner — Stryker timeout on ArithmeticOperator mutant #847`,
+  (ts: string) =>
+    `[${ts}] INFO  jest.coverage — Branch coverage: 97.2%, Statement: 98.1%`,
+  (ts: string) =>
+    `[${ts}] PASS  e2e.playwright — test_veridat_auth_flow completed in 1.24s`,
+  (ts: string) =>
+    `[${ts}] INFO  pipeline.gate — Quality gate evaluation: PASS (all thresholds met)`,
+];
 
-// ─── Variants ─────────────────────────────────────────────────────────────────
+// ─── Utility ─────────────────────────────────────────────────────────────────
 
-const slideUp: Variants = {
-  hidden: { opacity: 0, y: 24 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: "easeOut" } },
-};
+function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
-const connectorVariants: Variants = {
-  idle: { scaleX: 0, originX: 0 },
-  active: { scaleX: 1, originX: 0, transition: { duration: 0.6, ease: "easeOut" } },
-};
+function getTimestamp(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+}
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
+function computeHealth(chaos: ChaosParams): number {
+  const base = 100;
+  const packetPenalty = chaos.packetLoss * 0.4;
+  const jitterPenalty = (chaos.jitter / 500) * 20;
+  const cpuPenalty = chaos.cpuStarvation * 0.35;
+  return Math.max(0, Math.min(100, base - packetPenalty - jitterPenalty - cpuPenalty));
+}
 
-function StatCard({
-  label,
-  value,
-  sub,
-  accent,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  accent: string;
-}) {
+// ─── Health Gauge SVG ─────────────────────────────────────────────────────────
+
+function HealthGauge({ health }: { health: number }) {
+  const radius = 54;
+  const stroke = 8;
+  const circumference = 2 * Math.PI * radius;
+  const arc = circumference * 0.75; // 270° arc
+  const offset = arc - (health / 100) * arc;
+
+  const color =
+    health > 90 ? "#10b981" : health > 70 ? "#f59e0b" : "#ef4444";
+  const label =
+    health > 90 ? "NOMINAL" : health > 70 ? "DEGRADED" : "CRITICAL";
+
   return (
-    <motion.div
-      variants={scaleIn}
-      className="relative rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-4 overflow-hidden group hover:border-emerald-500/30 transition-colors duration-300"
-    >
-      <div className="absolute inset-0 bg-gradient-to-br from-zinc-800/20 to-transparent" />
-      <div className={`text-xs font-mono tracking-widest uppercase mb-1 ${accent}`}>
+    <div className="flex flex-col items-center gap-2">
+      <div className="relative w-36 h-36">
+        <svg
+          viewBox="0 0 128 128"
+          className="w-full h-full -rotate-[135deg]"
+        >
+          {/* Track */}
+          <circle
+            cx="64"
+            cy="64"
+            r={radius}
+            fill="none"
+            stroke="#27272a"
+            strokeWidth={stroke}
+            strokeDasharray={`${arc} ${circumference}`}
+            strokeLinecap="round"
+          />
+          {/* Progress */}
+          <motion.circle
+            cx="64"
+            cy="64"
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={stroke}
+            strokeDasharray={`${arc} ${circumference}`}
+            strokeDashoffset={offset}
+            strokeLinecap="round"
+            animate={{ strokeDashoffset: offset, stroke: color }}
+            transition={{ duration: 0.8, ease: "easeOut" }}
+            style={{ filter: `drop-shadow(0 0 6px ${color})` }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span
+            className="text-2xl font-mono font-bold"
+            style={{ color }}
+          >
+            {Math.round(health)}
+          </span>
+          <span className="text-[10px] font-mono text-zinc-500">/ 100</span>
+        </div>
+      </div>
+      <div
+        className="text-xs font-mono font-semibold tracking-widest px-3 py-1 rounded-full border"
+        style={{
+          color,
+          borderColor: color + "40",
+          backgroundColor: color + "15",
+        }}
+      >
         {label}
       </div>
-      <div className="text-2xl font-mono font-bold text-zinc-100 tracking-tight">
-        {value}
+    </div>
+  );
+}
+
+// ─── Stage Card ───────────────────────────────────────────────────────────────
+
+function StageCard({
+  stage,
+  index,
+  chaosLevel,
+  isActive,
+}: {
+  stage: PipelineStage;
+  index: number;
+  chaosLevel: number;
+  isActive: boolean;
+}) {
+  const statusConfig = {
+    idle: {
+      border: "border-zinc-700/50",
+      bg: "bg-zinc-900/40",
+      icon: <Clock className="w-4 h-4 text-zinc-500" />,
+      label: "IDLE",
+      labelColor: "text-zinc-500",
+      glow: "",
+    },
+    running: {
+      border: "border-amber-500/60",
+      bg: "bg-amber-500/5",
+      icon: <motion.div animate={{ rotate: 360 }} transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}><Activity className="w-4 h-4 text-amber-400" /></motion.div>,
+      label: "RUNNING",
+      labelColor: "text-amber-400",
+      glow: "shadow-[0_0_20px_rgba(245,158,11,0.15)]",
+    },
+    passed: {
+      border: "border-emerald-500/50",
+      bg: "bg-emerald-500/5",
+      icon: <CheckCircle className="w-4 h-4 text-emerald-400" />,
+      label: "PASSED",
+      labelColor: "text-emerald-400",
+      glow: "shadow-[0_0_16px_rgba(16,185,129,0.12)]",
+    },
+    failed: {
+      border: "border-red-500/60",
+      bg: "bg-red-500/8",
+      icon: <XCircle className="w-4 h-4 text-red-400" />,
+      label: "FAILED",
+      labelColor: "text-red-400",
+      glow: "shadow-[0_0_20px_rgba(239,68,68,0.18)]",
+    },
+    skipped: {
+      border: "border-zinc-600/40",
+      bg: "bg-zinc-800/20",
+      icon: <AlertCircle className="w-4 h-4 text-zinc-600" />,
+      label: "SKIPPED",
+      labelColor: "text-zinc-600",
+      glow: "",
+    },
+  };
+
+  const cfg = statusConfig[stage.status];
+  const chaosOverlay = Math.min(chaosLevel / 100, 0.18);
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: index * 0.08, duration: 0.4 }}
+      className={`relative flex-shrink-0 w-44 rounded-xl border ${cfg.border} ${cfg.bg} ${cfg.glow} p-4 flex flex-col gap-3 transition-all duration-500`}
+      style={{
+        boxShadow:
+          stage.status === "failed"
+            ? `0 0 24px rgba(239,68,68,${0.1 + chaosOverlay})`
+            : undefined,
+      }}
+    >
+      {/* Chaos tint overlay */}
+      {chaosLevel > 20 && (
+        <div
+          className="absolute inset-0 rounded-xl pointer-events-none"
+          style={{
+            backgroundColor: `rgba(239,68,68,${chaosOverlay * 0.6})`,
+          }}
+        />
+      )}
+
+      {/* Running pulse ring */}
+      {stage.status === "running" && (
+        <motion.div
+          className="absolute inset-0 rounded-xl border border-amber-400/40"
+          animate={{ opacity: [0.4, 1, 0.4] }}
+          transition={{ duration: 1.2, repeat: Infinity }}
+        />
+      )}
+
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div
+            className={`p-1.5 rounded-lg ${
+              stage.status === "running"
+                ? "bg-amber-500/15"
+                : stage.status === "passed"
+                ? "bg-emerald-500/15"
+                : stage.status === "failed"
+                ? "bg-red-500/15"
+                : "bg-zinc-800/60"
+            }`}
+          >
+            <span
+              className={`${
+                stage.status === "running"
+                  ? "text-amber-400"
+                  : stage.status === "passed"
+                  ? "text-emerald-400"
+                  : stage.status === "failed"
+                  ? "text-red-400"
+                  : "text-zinc-500"
+              }`}
+            >
+              {stage.icon}
+            </span>
+          </div>
+        </div>
+        <div className={`text-[9px] font-mono font-bold tracking-widest ${cfg.labelColor} flex items-center gap-1`}>
+          {cfg.icon}
+          {cfg.label}
+        </div>
       </div>
-      <div className="text-xs font-mono text-zinc-500 mt-0.5">{sub}</div>
+
+      {/* Stage name */}
+      <div>
+        <div className="text-xs font-mono font-semibold text-white leading-tight">
+          {stage.label}
+        </div>
+        <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
+          {stage.sublabel}
+        </div>
+      </div>
+
+      {/* Progress bar for running */}
+      {stage.status === "running" && (
+        <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden">
+          <motion.div
+            className="h-full bg-amber-400 rounded-full"
+            initial={{ width: "0%" }}
+            animate={{ width: `${Math.min((stage.elapsed / stage.duration) * 100, 95)}%` }}
+            transition={{ duration: 0.3 }}
+          />
+        </div>
+      )}
+
+      {/* Duration */}
+      {stage.status === "passed" && (
+        <div className="flex items-center gap-1 text-[10px] font-mono text-emerald-400/70">
+          <Clock className="w-3 h-3" />
+          {formatMs(stage.duration)}
+        </div>
+      )}
+      {stage.status === "failed" && (
+        <div className="flex items-center gap-1 text-[10px] font-mono text-red-400/70">
+          <XCircle className="w-3 h-3" />
+          Failed at {formatMs(stage.elapsed)}
+        </div>
+      )}
+
+      {/* Metrics */}
+      <div className="flex flex-col gap-1 mt-auto">
+        {stage.metrics.map((m) => (
+          <div key={m.label} className="flex items-center justify-between">
+            <span className="text-[10px] font-mono text-zinc-500">{m.label}</span>
+            <span className="text-[10px] font-mono text-zinc-300 font-medium">{m.value}</span>
+          </div>
+        ))}
+      </div>
     </motion.div>
   );
 }
 
-function SeverityBadge({ severity }: { severity: string }) {
-  const color = severityColors[severity] ?? "text-zinc-400 bg-zinc-400/10 border-zinc-400/30";
+// ─── Connector Arrow ──────────────────────────────────────────────────────────
+
+function ConnectorArrow({ active, passed }: { active: boolean; passed: boolean }) {
   return (
-    <span className={`text-[10px] font-mono font-bold tracking-widest uppercase px-2 py-0.5 rounded border ${color}`}>
-      {severity}
-    </span>
-  );
-}
-
-// ─── ConveyorPipeline ─────────────────────────────────────────────────────────
-
-function ConveyorPipeline({
-  stages,
-  isRunning,
-  onRun,
-  onReset,
-  systemHealth,
-}: {
-  stages: PipelineStage[];
-  isRunning: boolean;
-  onRun: () => void;
-  onReset: () => void;
-  systemHealth: number;
-}) {
-  const passedCount = stages.filter((s) => s.status === "passed").length;
-  const failedCount = stages.filter((s) => s.status === "failed").length;
-  const runningIdx = stages.findIndex((s) => s.status === "running");
-
-  return (
-    <div className="space-y-6">
-      {/* Controls */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <motion.button
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={onRun}
-            disabled={isRunning}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 text-black text-sm font-mono font-bold tracking-wide disabled:opacity-50 disabled:cursor-not-allowed hover:bg-emerald-400 transition-colors duration-200"
-          >
-            <Play className="w-3.5 h-3.5" />
-            {isRunning ? "Running..." : "Run Pipeline"}
-          </motion.button>
-          <motion.button
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={onReset}
-            disabled={isRunning}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 text-zinc-400 text-sm font-mono tracking-wide disabled:opacity-50 disabled:cursor-not-allowed hover:border-zinc-500 hover:text-zinc-200 transition-colors duration-200"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset
-          </motion.button>
-        </div>
-        <div className="flex items-center gap-4 text-xs font-mono">
-          <span className="flex items-center gap-1.5 text-emerald-400">
-            <CheckCircle className="w-3.5 h-3.5" />
-            {passedCount} passed
-          </span>
-          <span className="flex items-center gap-1.5 text-red-400">
-            <XCircle className="w-3.5 h-3.5" />
-            {failedCount} failed
-          </span>
-          <span className="flex items-center gap-1.5 text-zinc-500">
-            <Activity className="w-3.5 h-3.5" />
-            Health {systemHealth.toFixed(1)}%
-          </span>
-        </div>
-      </div>
-
-      {/* Pipeline track */}
-      <div className="relative">
-        {/* Background track */}
-        <div className="absolute top-[52px] left-8 right-8 h-0.5 bg-zinc-800" />
-
-        {/* Stages */}
-        <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
-          {stages.map((stage, idx) => {
-            const isActive = stage.status === "running";
-            const isPassed = stage.status === "passed";
-            const isFailed = stage.status === "failed";
-
-            return (
-              <motion.div
-                key={stage.id}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: idx * 0.08, duration: 0.4 }}
-                className="flex flex-col items-center gap-2"
-              >
-                {/* Node */}
-                <div className="relative">
-                  {isActive && (
-                    <motion.div
-                      className="absolute inset-0 rounded-full bg-emerald-500/30"
-                      animate={{ scale: [1, 1.6, 1], opacity: [0.6, 0, 0.6] }}
-                      transition={{ duration: 1.4, repeat: Infinity }}
-                    />
-                  )}
-                  <motion.div
-                    animate={
-                      isActive
-                        ? { borderColor: ["#10b981", "#34d399", "#10b981"] }
-                        : {}
-                    }
-                    transition={{ duration: 1.2, repeat: Infinity }}
-                    className={`relative w-14 h-14 rounded-full border-2 flex items-center justify-center transition-all duration-500 ${stageStatusColors[stage.status]}`}
-                  >
-                    {isPassed && <CheckCircle className="w-5 h-5 text-emerald-400" />}
-                    {isFailed && <XCircle className="w-5 h-5 text-red-400" />}
-                    {isActive && (
-                      <motion.div
-                        animate={{ rotate: 360 }}
-                        transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
-                      >
-                        <Activity className="w-5 h-5 text-emerald-400" />
-                      </motion.div>
-                    )}
-                    {stage.status === "idle" && (
-                      <span className="text-zinc-600">{stage.icon}</span>
-                    )}
-                    {stage.status === "skipped" && (
-                      <span className="text-zinc-600">{stage.icon}</span>
-                    )}
-                  </motion.div>
-                  {/* Stage index */}
-                  <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-                    <span className="text-[8px] font-mono text-zinc-500">{idx + 1}</span>
-                  </div>
-                </div>
-
-                {/* Label */}
-                <div className="text-center">
-                  <div className={`text-[10px] font-mono font-bold tracking-wide leading-tight ${
-                    isPassed ? "text-emerald-400" : isFailed ? "text-red-400" : isActive ? "text-emerald-300" : "text-zinc-500"
-                  }`}>
-                    {stage.label}
-                  </div>
-                  <div className="text-[9px] font-mono text-zinc-600 mt-0.5 leading-tight">
-                    {stage.sublabel}
-                  </div>
-                </div>
-
-                {/* Metrics (shown when passed) */}
-                <AnimatePresence>
-                  {isPassed && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
-                      className="w-full space-y-0.5"
-                    >
-                      {(stage.metrics ?? []).map((m) => (
-                        <div key={m.label} className="flex justify-between text-[9px] font-mono px-1">
-                          <span className="text-zinc-600">{m.label}</span>
-                          <span className="text-emerald-500">{m.value}</span>
-                        </div>
-                      ))}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            );
-          })}
-        </div>
-
-        {/* Progress bar */}
-        {isRunning && runningIdx >= 0 && (
-          <div className="mt-4">
-            <div className="flex justify-between text-[10px] font-mono text-zinc-500 mb-1">
-              <span>Pipeline Progress</span>
-              <span>{Math.round(((runningIdx) / stages.length) * 100)}%</span>
-            </div>
-            <div className="h-1 bg-zinc-800 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 rounded-full"
-                animate={{ width: `${((runningIdx) / stages.length) * 100}%` }}
-                transition={{ duration: 0.5 }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Stage detail cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-2">
-        {stages.map((stage) => (
-          <motion.div
-            key={stage.id}
-            layout
-            className={`rounded-lg border p-3 transition-all duration-500 ${
-              stage.status === "passed"
-                ? "border-emerald-500/40 bg-emerald-500/5"
-                : stage.status === "failed"
-                ? "border-red-500/40 bg-red-500/5"
-                : stage.status === "running"
-                ? "border-emerald-500/30 bg-zinc-900/80"
-                : "border-zinc-800/60 bg-zinc-900/40"
-            }`}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-1.5">
-                <span className={
-                  stage.status === "passed" ? "text-emerald-400" :
-                  stage.status === "failed" ? "text-red-400" :
-                  stage.status === "running" ? "text-emerald-300" : "text-zinc-600"
-                }>
-                  {stage.icon}
-                </span>
-                <span className="text-[11px] font-mono font-bold text-zinc-300">
-                  {stage.label}
-                </span>
-              </div>
-              <span className={`text-[9px] font-mono uppercase tracking-widest px-1.5 py-0.5 rounded ${
-                stage.status === "passed" ? "text-emerald-400 bg-emerald-400/10" :
-                stage.status === "failed" ? "text-red-400 bg-red-400/10" :
-                stage.status === "running" ? "text-amber-400 bg-amber-400/10" :
-                "text-zinc-600 bg-zinc-800"
-              }`}>
-                {stage.status}
-              </span>
-            </div>
-            <div className="space-y-1">
-              {(stage.metrics ?? []).map((m) => (
-                <div key={m.label} className="flex justify-between text-[10px] font-mono">
-                  <span className="text-zinc-600">{m.label}</span>
-                  <span className={stage.status === "passed" ? "text-emerald-400" : "text-zinc-500"}>
-                    {m.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ─── ChaosControlPanel ────────────────────────────────────────────────────────
-
-function ChaosControlPanel({
-  params,
-  onParamChange,
-  onTriggerChaos,
-  onInjectFault,
-  systemHealth,
-}: {
-  params: ChaosParams;
-  onParamChange: (key: keyof ChaosParams, value: number) => void;
-  onTriggerChaos: () => void;
-  onInjectFault: (type: string) => void;
-  systemHealth: number;
-}) {
-  const healthColor =
-    systemHealth > 90 ? "text-emerald-400" :
-    systemHealth > 75 ? "text-amber-400" :
-    "text-red-400";
-
-  const sliders: { key: keyof ChaosParams; label: string; unit: string; max: number; icon: React.ReactNode; color: string }[] = [
-    {
-      key: "packetLoss",
-      label: "Network Packet Loss",
-      unit: "%",
-      max: 100,
-      icon: <Wifi className="w-4 h-4" />,
-      color: "from-blue-600 to-blue-400",
-    },
-    {
-      key: "jitter",
-      label: "Network Jitter",
-      unit: "ms",
-      max: 500,
-      icon: <Timer className="w-4 h-4" />,
-      color: "from-amber-600 to-amber-400",
-    },
-    {
-      key: "cpuStarvation",
-      label: "CPU Starvation",
-      unit: "%",
-      max: 100,
-      icon: <Cpu className="w-4 h-4" />,
-      color: "from-red-600 to-red-400",
-    },
-  ];
-
-  const faultTypes = [
-    { id: "NETWORK_PARTITION", label: "Network Partition", icon: <Wifi className="w-3.5 h-3.5" /> },
-    { id: "MEMORY_PRESSURE", label: "Memory Pressure", icon: <Cpu className="w-3.5 h-3.5" /> },
-    { id: "DNS_CHAOS", label: "DNS Chaos", icon: <Radio className="w-3.5 h-3.5" /> },
-    { id: "DISK_SATURATION", label: "Disk Saturation", icon: <Layers className="w-3.5 h-3.5" /> },
-  ];
-
-  return (
-    <div className="space-y-6">
-      {/* System health indicator */}
-      <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-800/80 bg-zinc-900/60">
-        <div className="flex items-center gap-3">
-          <div className={`w-2.5 h-2.5 rounded-full animate-pulse ${
-            systemHealth > 90 ? "bg-emerald-400" : systemHealth > 75 ? "bg-amber-400" : "bg-red-400"
-          }`} />
-          <span className="text-sm font-mono text-zinc-400">System Health</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="w-32 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-            <motion.div
-              className={`h-full rounded-full ${
-                systemHealth > 90 ? "bg-emerald-500" : systemHealth > 75 ? "bg-amber-500" : "bg-red-500"
-              }`}
-              animate={{ width: `${systemHealth}%` }}
-              transition={{ duration: 0.8, ease: "easeOut" }}
-            />
-          </div>
-          <span className={`text-lg font-mono font-bold ${healthColor}`}>
-            {systemHealth.toFixed(1)}%
-          </span>
-        </div>
-      </div>
-
-      {/* Sliders */}
-      <div className="space-y-5">
-        {sliders.map((slider) => {
-          const val = params[slider.key] ?? 0;
-          const pct = (val / slider.max) * 100;
-          return (
-            <div key={slider.key} className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-mono text-zinc-400">
-                  <span className="text-zinc-500">{slider.icon}</span>
-                  {slider.label}
-                </div>
-                <span className="text-sm font-mono font-bold text-zinc-200">
-                  {val}{slider.unit}
-                </span>
-              </div>
-              <div className="relative h-2 bg-zinc-800 rounded-full overflow-hidden">
-                <motion.div
-                  className={`absolute left-0 top-0 h-full rounded-full bg-gradient-to-r ${slider.color}`}
-                  animate={{ width: `${pct}%` }}
-                  transition={{ duration: 0.3 }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={slider.max}
-                value={val}
-                onChange={(e) => onParamChange(slider.key, Number(e.target.value))}
-                className="w-full h-1 appearance-none bg-transparent cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-400 [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:shadow-[0_0_8px_rgba(52,211,153,0.6)]"
-              />
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Action buttons */}
-      <div className="grid grid-cols-2 gap-3">
-        <motion.button
-          whileHover={{ scale: 1.03 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={onTriggerChaos}
-          className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 text-white text-sm font-mono font-bold tracking-wide hover:from-red-500 hover:to-red-400 transition-all duration-200 shadow-[0_0_20px_rgba(239,68,68,0.3)]"
-        >
-          <Zap className="w-4 h-4" />
-          Trigger Chaos
-        </motion.button>
-        <motion.button
-          whileHover={{ scale: 1.03 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={() => onInjectFault("NETWORK_PARTITION")}
-          className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-amber-500/50 text-amber-400 text-sm font-mono font-bold tracking-wide hover:bg-amber-500/10 hover:border-amber-400 transition-all duration-200"
-        >
-          <AlertTriangle className="w-4 h-4" />
-          Inject Fault
-        </motion.button>
-      </div>
-
-      {/* Quick fault injection */}
-      <div className="space-y-2">
-        <div className="text-[10px] font-mono text-zinc-600 tracking-widest uppercase">
-          Quick Fault Injection
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          {faultTypes.map((ft) => (
-            <motion.button
-              key={ft.id}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => onInjectFault(ft.id)}
-              className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900/60 text-zinc-500 text-[11px] font-mono hover:border-red-500/40 hover:text-red-400 hover:bg-red-500/5 transition-all duration-200"
-            >
-              {ft.icon}
-              {ft.label}
-            </motion.button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── FaultEventLog ────────────────────────────────────────────────────────────
-
-function FaultEventLog({ events }: { events: FaultEvent[] }) {
-  const logRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-    }
-  }, [events]);
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-emerald-400" />
-          <span className="text-sm font-mono text-zinc-300 tracking-wide">Fault Event Log</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-          <span className="text-[10px] font-mono text-zinc-500">LIVE</span>
-        </div>
-      </div>
-
+    <div className="flex-shrink-0 flex items-center justify-center w-8 relative">
       <div
-        ref={logRef}
-        className="h-72 overflow-y-auto space-y-2 pr-1 scrollbar-thin"
-        style={{ scrollbarWidth: "thin", scrollbarColor: "#27272a transparent" }}
-      >
-        <AnimatePresence initial={false}>
-          {events.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <span className="text-xs font-mono text-zinc-600">
-                No fault events recorded. Trigger chaos to begin.
-              </span>
-            </div>
-          ) : (
-            [...events].reverse().map((event) => (
-              <motion.div
-                key={event.id}
-                initial={{ opacity: 0, x: -16 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 16 }}
-                transition={{ duration: 0.3 }}
-                className="rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-3 space-y-1.5"
-              >
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
-                    <SeverityBadge severity={event.severity} />
-                    <span className="text-[11px] font-mono font-bold text-zinc-300 tracking-wide">
-                      {event.type}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-mono text-zinc-600">{event.timestamp}</span>
-                </div>
-                <p className="text-[11px] font-mono text-zinc-400 leading-relaxed">
-                  {event.message}
-                </p>
-                <div className="flex items-start gap-1.5">
-                  <AlertCircle className="w-3 h-3 text-amber-500 mt-0.5 flex-shrink-0" />
-                  <span className="text-[10px] font-mono text-amber-500/80">{event.impact}</span>
-                </div>
-              </motion.div>
-            ))
-          )}
-        </AnimatePresence>
-      </div>
+        className={`h-px w-full transition-colors duration-500 ${
+          passed ? "bg-emerald-500/60" : active ? "bg-amber-400/60" : "bg-zinc-700/40"
+        }`}
+      />
+      {active && (
+        <motion.div
+          className="absolute w-2 h-2 rounded-full bg-amber-400"
+          animate={{ x: ["-100%", "100%"] }}
+          transition={{ duration: 0.8, repeat: Infinity, ease: "linear" }}
+          style={{ left: "0%" }}
+        />
+      )}
+      <ChevronRight
+        className={`absolute right-0 w-3 h-3 transition-colors duration-500 ${
+          passed ? "text-emerald-500/60" : active ? "text-amber-400/60" : "text-zinc-700/40"
+        }`}
+      />
     </div>
   );
 }
@@ -685,625 +494,706 @@ function FaultEventLog({ events }: { events: FaultEvent[] }) {
 export default function PipelinePage() {
   const [stages, setStages] = useState<PipelineStage[]>(INITIAL_STAGES);
   const [isRunning, setIsRunning] = useState(false);
-  const [systemHealth, setSystemHealth] = useState(98.4);
+  const [currentStageIdx, setCurrentStageIdx] = useState(-1);
   const [faultEvents, setFaultEvents] = useState<FaultEvent[]>([]);
-  const [chaosParams, setChaosParams] = useState<ChaosParams>({
+  const [logs, setLogs] = useState<string[]>([]);
+  const [chaos, setChaos] = useState<ChaosParams>({
     packetLoss: 0,
     jitter: 0,
     cpuStarvation: 0,
   });
-  const [eventCounter, setEventCounter] = useState(0);
-  const [mounted, setMounted] = useState(false);
+  const [health, setHealth] = useState(100);
+  const logRef = useRef<HTMLDivElement>(null);
   const runRef = useRef(false);
+  const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Recompute health whenever chaos changes
   useEffect(() => {
-    setMounted(true);
+    setHealth(computeHealth(chaos));
+  }, [chaos]);
+
+  // Auto-scroll logs
+  useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [logs]);
+
+  // Streaming log ticker
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const ts = getTimestamp();
+      const template = LOG_TEMPLATES[Math.floor(Math.random() * LOG_TEMPLATES.length)];
+      const line = template(ts, chaos);
+      setLogs((prev) => [...prev.slice(-120), line]);
+    }, 1400);
+    return () => clearInterval(interval);
+  }, [chaos]);
+
+  const addLog = useCallback((msg: string) => {
+    setLogs((prev) => [...prev.slice(-120), `[${getTimestamp()}] ${msg}`]);
   }, []);
 
-  const getTimestamp = useCallback(() => {
-    const now = new Date();
-    const h = String(now.getHours()).padStart(2, "0");
-    const m = String(now.getMinutes()).padStart(2, "0");
-    const s = String(now.getSeconds()).padStart(2, "0");
-    return `${h}:${m}:${s}`;
-  }, []);
+  const resetPipeline = useCallback(() => {
+    if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+    if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
+    runRef.current = false;
+    setIsRunning(false);
+    setCurrentStageIdx(-1);
+    setStages(INITIAL_STAGES.map((s) => ({ ...s, status: "idle", elapsed: 0 })));
+    addLog("INFO  pipeline.orchestrator — Pipeline reset to initial state");
+  }, [addLog]);
 
-  const handleParamChange = useCallback((key: keyof ChaosParams, value: number) => {
-    setChaosParams((prev) => ({ ...prev, [key]: value }));
-    // Health impact from slider changes
-    setSystemHealth((h) => {
-      const impact = value * 0.04;
-      return Math.max(40, Math.min(99.9, h - impact * 0.1));
-    });
-  }, []);
-
-  const addFaultEvent = useCallback((template: typeof FAULT_TEMPLATES[number], ts: string, id: string) => {
-    const event: FaultEvent = {
-      id,
-      timestamp: ts,
-      type: template.type,
-      severity: template.severity,
-      message: template.message,
-      impact: template.impact,
-    };
-    setFaultEvents((prev) => [...prev.slice(-49), event]);
-  }, []);
-
-  const handleTriggerChaos = useCallback(() => {
-    const ts = getTimestamp();
-    const idx = Math.floor(Math.abs(chaosParams.packetLoss + chaosParams.jitter) % FAULT_TEMPLATES.length);
-    const template = FAULT_TEMPLATES[idx] ?? FAULT_TEMPLATES[0];
-    setEventCounter((c) => {
-      const newId = `evt-${c + 1}`;
-      addFaultEvent(template, ts, newId);
-      return c + 1;
-    });
-
-    // Health drop based on params
-    const severity =
-      (chaosParams.packetLoss / 100) * 15 +
-      (chaosParams.jitter / 500) * 10 +
-      (chaosParams.cpuStarvation / 100) * 20;
-    setSystemHealth((h) => Math.max(35, h - severity));
-
-    // Recover slowly
-    setTimeout(() => {
-      setSystemHealth((h) => Math.min(99.9, h + severity * 0.4));
-    }, 5000);
-  }, [chaosParams, getTimestamp, addFaultEvent]);
-
-  const handleInjectFault = useCallback((type: string) => {
-    const ts = getTimestamp();
-    const template = FAULT_TEMPLATES.find((f) => f.type === type) ?? FAULT_TEMPLATES[0];
-    setEventCounter((c) => {
-      const newId = `evt-${c + 1}`;
-      addFaultEvent(template, ts, newId);
-      return c + 1;
-    });
-    setSystemHealth((h) => Math.max(40, h - 8));
-    setTimeout(() => setSystemHealth((h) => Math.min(99.9, h + 4)), 4000);
-  }, [getTimestamp, addFaultEvent]);
-
-  const handleRunPipeline = useCallback(() => {
-    if (isRunning) return;
-    setIsRunning(true);
-    runRef.current = true;
-
-    const stagesCopy = INITIAL_STAGES.map((s) => ({ ...s, status: "idle" as StageStatus }));
-    setStages(stagesCopy);
-
-    let currentIdx = 0;
-
-    const runNextStage = () => {
-      if (!runRef.current || currentIdx >= INITIAL_STAGES.length) {
+  const runStage = useCallback(
+    (stageIndex: number, stageList: PipelineStage[]) => {
+      if (!runRef.current || stageIndex >= stageList.length) {
         setIsRunning(false);
         runRef.current = false;
+        if (stageIndex >= stageList.length) {
+          addLog("INFO  pipeline.orchestrator — ✅ All stages complete. Quality gate: PASSED");
+        }
         return;
       }
 
-      const idx = currentIdx;
+      const stage = stageList[stageIndex];
+      setCurrentStageIdx(stageIndex);
+
+      // Mark as running
       setStages((prev) =>
-        prev.map((s, i) => (i === idx ? { ...s, status: "running" } : s))
+        prev.map((s, i) =>
+          i === stageIndex ? { ...s, status: "running", elapsed: 0 } : s
+        )
       );
+      addLog(`INFO  pipeline.stage — Starting: ${stage.label} (${stage.sublabel})`);
 
-      const stage = INITIAL_STAGES[idx];
-      const duration = stage?.duration ?? 2000;
-
-      // Chaos-influenced failure probability
-      const failProb =
-        (chaosParams.packetLoss / 100) * 0.25 +
-        (chaosParams.cpuStarvation / 100) * 0.2 +
-        (chaosParams.jitter / 500) * 0.1;
-
-      setTimeout(() => {
-        const failed = Math.random() < failProb;
+      // Elapsed ticker
+      const startTime = Date.now();
+      elapsedTimerRef.current = setInterval(() => {
+        const elapsed = Date.now() - startTime;
         setStages((prev) =>
           prev.map((s, i) =>
-            i === idx ? { ...s, status: failed ? "failed" : "passed" } : s
+            i === stageIndex ? { ...s, elapsed } : s
           )
         );
+      }, 100);
 
-        if (failed) {
-          const ts = getTimestamp();
-          const template = FAULT_TEMPLATES[2] ?? FAULT_TEMPLATES[0];
-          setEventCounter((c) => {
-            addFaultEvent(
-              { ...template, type: `STAGE_FAILURE:${stage?.id ?? "unknown"}`, severity: "high" },
-              ts,
-              `evt-stage-${c + 1}`
-            );
-            return c + 1;
-          });
-          setSystemHealth((h) => Math.max(40, h - 5));
-          // Mark remaining as skipped
+      // Determine if this stage fails (chaos increases failure chance)
+      const chaosLevel = (chaos.packetLoss + chaos.cpuStarvation) / 2;
+      const failChance = chaosLevel > 50 ? 0.35 : chaosLevel > 25 ? 0.15 : 0.05;
+      const willFail = Math.random() < failChance;
+
+      stageTimerRef.current = setTimeout(() => {
+        if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
+        if (!runRef.current) return;
+
+        if (willFail) {
           setStages((prev) =>
-            prev.map((s, i) => (i > idx ? { ...s, status: "skipped" } : s))
+            prev.map((s, i) =>
+              i === stageIndex ? { ...s, status: "failed", elapsed: stage.duration } : s
+            )
           );
-          setIsRunning(false);
+          addLog(`ERROR pipeline.stage — ❌ FAILED: ${stage.label} — chaos interference detected`);
           runRef.current = false;
-          return;
+          setIsRunning(false);
+          setCurrentStageIdx(-1);
+        } else {
+          setStages((prev) => {
+            const updated = prev.map((s, i) =>
+              i === stageIndex ? { ...s, status: "passed", elapsed: stage.duration } : s
+            );
+            addLog(`INFO  pipeline.stage — ✅ PASSED: ${stage.label} in ${formatMs(stage.duration)}`);
+            // Schedule next stage
+            stageTimerRef.current = setTimeout(() => {
+              runStage(stageIndex + 1, updated);
+            }, 300);
+            return updated;
+          });
         }
+      }, stage.duration);
+    },
+    [chaos, addLog]
+  );
 
-        currentIdx++;
-        runNextStage();
-      }, duration);
+  const startPipeline = useCallback(() => {
+    if (isRunning) return;
+    resetPipeline();
+    setTimeout(() => {
+      runRef.current = true;
+      setIsRunning(true);
+      addLog("INFO  pipeline.orchestrator — 🚀 Pipeline execution started");
+      const fresh = INITIAL_STAGES.map((s) => ({ ...s, status: "idle" as StageStatus, elapsed: 0 }));
+      setStages(fresh);
+      runStage(0, fresh);
+    }, 100);
+  }, [isRunning, resetPipeline, runStage, addLog]);
+
+  const triggerChaosEvent = useCallback(() => {
+    const template = FAULT_TEMPLATES[Math.floor(Math.random() * FAULT_TEMPLATES.length)];
+    const event: FaultEvent = {
+      id: `fault-${Date.now()}`,
+      timestamp: getTimestamp(),
+      ...template,
     };
+    setFaultEvents((prev) => [event, ...prev].slice(0, 8));
+    addLog(`CHAOS chaos.engine — Fault injected: ${template.type} [${template.severity.toUpperCase()}]`);
+    // Spike chaos params slightly
+    setChaos((prev) => ({
+      packetLoss: Math.min(100, prev.packetLoss + Math.random() * 15),
+      jitter: Math.min(500, prev.jitter + Math.random() * 80),
+      cpuStarvation: Math.min(100, prev.cpuStarvation + Math.random() * 12),
+    }));
+  }, [addLog]);
 
-    runNextStage();
-  }, [isRunning, chaosParams, getTimestamp, addFaultEvent]);
+  const resetChaos = useCallback(() => {
+    setChaos({ packetLoss: 0, jitter: 0, cpuStarvation: 0 });
+    setFaultEvents([]);
+    addLog("INFO  chaos.engine — All chaos parameters reset to baseline");
+  }, [addLog]);
 
-  const handleReset = useCallback(() => {
-    runRef.current = false;
-    setIsRunning(false);
-    setStages(INITIAL_STAGES.map((s) => ({ ...s, status: "idle" })));
-  }, []);
-
-  // Ambient health drift
-  useEffect(() => {
-    if (!mounted) return;
-    const interval = setInterval(() => {
-      setSystemHealth((h) => {
-        const drift = (Math.random() - 0.48) * 0.3;
-        return Math.max(40, Math.min(99.9, h + drift));
-      });
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [mounted]);
-
-  const passedStages = stages.filter((s) => s.status === "passed").length;
-  const failedStages = stages.filter((s) => s.status === "failed").length;
-  const totalFaults = faultEvents.length;
-  const criticalFaults = faultEvents.filter((e) => e.severity === "critical").length;
+  // Derived metrics
+  const passedCount = stages.filter((s) => s.status === "passed").length;
+  const failedCount = stages.filter((s) => s.status === "failed").length;
+  const totalDuration = stages
+    .filter((s) => s.status === "passed")
+    .reduce((acc, s) => acc + s.duration, 0);
+  const passRate = stages.some((s) => s.status !== "idle")
+    ? Math.round((passedCount / Math.max(passedCount + failedCount, 1)) * 100)
+    : 100;
+  const chaosLevel = (chaos.packetLoss + chaos.cpuStarvation) / 2;
+  const qualityGate =
+    failedCount === 0 && passedCount === stages.length
+      ? "PASSED"
+      : failedCount > 0
+      ? "FAILED"
+      : "PENDING";
 
   return (
-    <main className="min-h-screen bg-[#09090b] text-zinc-100">
-      {/* Grid matrix overlay */}
-      <div
-        className="fixed inset-0 pointer-events-none z-0"
-        style={{
-          backgroundImage:
-            "linear-gradient(rgba(16,185,129,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(16,185,129,0.03) 1px, transparent 1px)",
-          backgroundSize: "40px 40px",
-        }}
-      />
-
-      {/* Radial glow */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-emerald-500/4 rounded-full blur-[120px]" />
-        <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[300px] bg-red-500/3 rounded-full blur-[100px]" />
-      </div>
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-12">
-
-        {/* ── Page Header ── */}
+    <div className="min-h-screen bg-[#09090b] text-white">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
+        {/* ── SECTION 1: Page Header ── */}
         <motion.div
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
-          className="space-y-4"
+          className="mb-12"
         >
-          <motion.div variants={fadeIn} className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-red-500/30 bg-red-500/5">
-              <div className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-              <span className="text-[10px] font-mono text-red-400 tracking-widest uppercase">
-                Chaos Engineering Active
+          <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-4">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase">
+                Pipeline Gate
               </span>
             </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-zinc-800 bg-zinc-900/60">
-              <Shield className="w-3 h-3 text-zinc-500" />
-              <span className="text-[10px] font-mono text-zinc-500 tracking-widest uppercase">
-                Pipeline Gate v3.2
-              </span>
+            <div
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-mono font-semibold ${
+                health > 90
+                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                  : health > 70
+                  ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
+                  : "bg-red-500/10 border-red-500/20 text-red-400"
+              }`}
+            >
+              <Activity className="w-3 h-3" />
+              System Health: {Math.round(health)}%
             </div>
           </motion.div>
 
           <motion.h1
             variants={fadeInUp}
-            className="text-4xl md:text-5xl font-mono font-bold tracking-tight text-zinc-100"
+            className="text-4xl sm:text-5xl font-bold font-mono tracking-tight text-white mb-3"
           >
             Chaos Engineering
-            <span className="block text-emerald-400 mt-1">Pipeline Gate</span>
+            <span className="text-emerald-400"> & Pipeline Gate</span>
           </motion.h1>
-
-          <motion.p
-            variants={fadeInUp}
-            className="text-zinc-400 font-mono text-sm leading-relaxed max-w-2xl"
-          >
-            Production-grade chaos engineering controls for {CANDIDATE_NAME} at {CANDIDATE_COMPANY}.
-            Inject network faults, CPU starvation, and memory pressure while observing real-time
-            pipeline gate behavior across all quality stages.
+          <motion.p variants={fadeInUp} className="text-zinc-400 font-mono text-sm max-w-2xl">
+            Real-time DevOps quality gate simulation with fault injection, chaos controls, and
+            sequential pipeline execution. Sliders degrade system health and increase stage failure
+            probability.
           </motion.p>
         </motion.div>
 
-        {/* ── Stat Cards ── */}
+        {/* ── SECTION 2: Conveyor Pipeline ── */}
         <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="grid grid-cols-2 md:grid-cols-4 gap-4"
-        >
-          <StatCard
-            label="System Health"
-            value={`${systemHealth.toFixed(1)}%`}
-            sub="Real-time composite"
-            accent="text-emerald-400"
-          />
-          <StatCard
-            label="Stages Passed"
-            value={String(passedStages)}
-            sub={`of ${stages.length} total`}
-            accent="text-emerald-400"
-          />
-          <StatCard
-            label="Fault Events"
-            value={String(totalFaults)}
-            sub={`${criticalFaults} critical`}
-            accent="text-red-400"
-          />
-          <StatCard
-            label="Chaos Intensity"
-            value={`${Math.round((chaosParams.packetLoss + chaosParams.cpuStarvation) / 2)}%`}
-            sub="Composite pressure"
-            accent="text-amber-400"
-          />
-        </motion.div>
-
-        {/* ── ConveyorPipeline ── */}
-        <motion.section
           variants={fadeInUp}
           initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 backdrop-blur-sm p-6 space-y-4 shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
+          animate="visible"
+          className="mb-10"
         >
-          <div className="flex items-center gap-3 pb-2 border-b border-zinc-800/60">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-              <GitBranch className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div>
-              <h2 className="text-base font-mono font-bold text-zinc-200 tracking-wide">
-                Conveyor Pipeline
-              </h2>
-              <p className="text-[11px] font-mono text-zinc-600">
-                DevOps gate timeline with chaos-influenced failure probability
-              </p>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center justify-between mb-5">
+            <div className="flex items-center gap-3">
+              <GitBranch className="w-5 h-5 text-cyan-400" />
+              <h2 className="text-lg font-mono font-semibold text-white">CI/CD Pipeline</h2>
               {isRunning && (
                 <motion.div
-                  animate={{ opacity: [1, 0.4, 1] }}
-                  transition={{ duration: 1.2, repeat: Infinity }}
-                  className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400"
+                  animate={{ opacity: [0.5, 1, 0.5] }}
+                  transition={{ duration: 1, repeat: Infinity }}
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30"
                 >
-                  <Activity className="w-3 h-3" />
-                  EXECUTING
+                  <div className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  <span className="text-[10px] font-mono text-amber-400">EXECUTING</span>
                 </motion.div>
               )}
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={startPipeline}
+                disabled={isRunning}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-semibold hover:bg-emerald-500/25 transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Run Pipeline
+              </button>
+              <button
+                onClick={resetPipeline}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-800/60 border border-zinc-700/50 text-zinc-400 text-xs font-mono hover:bg-zinc-700/60 transition-all duration-200"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            </div>
           </div>
 
-          <ConveyorPipeline
-            stages={stages}
-            isRunning={isRunning}
-            onRun={handleRunPipeline}
-            onReset={handleReset}
-            systemHealth={systemHealth}
-          />
-        </motion.section>
+          {/* Horizontal scrollable pipeline */}
+          <div className="overflow-x-auto pb-4">
+            <div className="flex items-center gap-0 min-w-max px-2">
+              {stages.map((stage, idx) => (
+                <div key={stage.id} className="flex items-center">
+                  <StageCard
+                    stage={stage}
+                    index={idx}
+                    chaosLevel={chaosLevel}
+                    isActive={currentStageIdx === idx}
+                  />
+                  {idx < stages.length - 1 && (
+                    <ConnectorArrow
+                      active={currentStageIdx === idx}
+                      passed={stage.status === "passed"}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
 
-        {/* ── Chaos Controls + Fault Log ── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* ChaosControlPanel */}
-          <motion.section
-            variants={slideUp}
+          {/* Failed stage retry banner */}
+          <AnimatePresence>
+            {stages.some((s) => s.status === "failed") && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                className="mt-4 flex items-center justify-between px-4 py-3 rounded-xl bg-red-500/8 border border-red-500/30"
+              >
+                <div className="flex items-center gap-3">
+                  <XCircle className="w-4 h-4 text-red-400" />
+                  <span className="text-sm font-mono text-red-300">
+                    Pipeline halted — stage{" "}
+                    <span className="font-bold">
+                      {stages.find((s) => s.status === "failed")?.label}
+                    </span>{" "}
+                    failed due to chaos interference
+                  </span>
+                </div>
+                <button
+                  onClick={startPipeline}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-400 text-xs font-mono hover:bg-red-500/25 transition-all"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Retry
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+
+        {/* ── SECTIONS 3 & 4: Chaos Panel + Fault Log ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+          {/* Chaos Control Panel */}
+          <motion.div
+            variants={slideInLeft}
             initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: "-60px" }}
-            className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 backdrop-blur-sm p-6 shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
+            animate="visible"
+            className="rounded-2xl border border-zinc-700/50 bg-zinc-900/40 backdrop-blur-sm p-6"
           >
-            <div className="flex items-center gap-3 pb-4 border-b border-zinc-800/60 mb-6">
-              <div className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center justify-center">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/20">
                 <Zap className="w-4 h-4 text-red-400" />
               </div>
               <div>
-                <h2 className="text-base font-mono font-bold text-zinc-200 tracking-wide">
-                  Chaos Control Panel
-                </h2>
-                <p className="text-[11px] font-mono text-zinc-600">
-                  Inject faults and observe system resilience
-                </p>
+                <h2 className="text-sm font-mono font-semibold text-white">Chaos Control Panel</h2>
+                <p className="text-[10px] font-mono text-zinc-500">Fault injection & system degradation</p>
               </div>
             </div>
 
-            <ChaosControlPanel
-              params={chaosParams}
-              onParamChange={handleParamChange}
-              onTriggerChaos={handleTriggerChaos}
-              onInjectFault={handleInjectFault}
-              systemHealth={systemHealth}
-            />
-          </motion.section>
+            {/* Health Gauge */}
+            <div className="flex justify-center mb-6">
+              <HealthGauge health={health} />
+            </div>
 
-          {/* Fault Event Log */}
-          <motion.section
-            variants={slideUp}
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: "-60px" }}
-            className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 backdrop-blur-sm p-6 shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
-          >
-            <div className="flex items-center gap-3 pb-4 border-b border-zinc-800/60 mb-6">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center">
-                <Terminal className="w-4 h-4 text-amber-400" />
-              </div>
+            {/* Sliders */}
+            <div className="space-y-5">
+              {/* Packet Loss */}
               <div>
-                <h2 className="text-base font-mono font-bold text-zinc-200 tracking-wide">
-                  Live Fault Event Log
-                </h2>
-                <p className="text-[11px] font-mono text-zinc-600">
-                  Real-time fault injection telemetry stream
-                </p>
-              </div>
-            </div>
-
-            <FaultEventLog events={faultEvents} />
-          </motion.section>
-        </div>
-
-        {/* ── Resilience Metrics ── */}
-        <motion.section
-          variants={fadeInUp}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 backdrop-blur-sm p-6 shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-zinc-800/60 mb-6">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-              <Shield className="w-4 h-4 text-emerald-400" />
-            </div>
-            <div>
-              <h2 className="text-base font-mono font-bold text-zinc-200 tracking-wide">
-                Resilience Engineering Metrics
-              </h2>
-              <p className="text-[11px] font-mono text-zinc-600">
-                Baseline performance benchmarks from production chaos experiments
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* MTTR */}
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase">
-                Mean Time to Recovery
-              </div>
-              <div className="space-y-2">
-                {[
-                  { label: "Network Partition", value: 42, unit: "s", color: "bg-blue-500" },
-                  { label: "CPU Starvation", value: 67, unit: "s", color: "bg-amber-500" },
-                  { label: "Memory Pressure", value: 31, unit: "s", color: "bg-emerald-500" },
-                  { label: "DNS Chaos", value: 89, unit: "s", color: "bg-red-500" },
-                ].map((item) => (
-                  <div key={item.label} className="space-y-1">
-                    <div className="flex justify-between text-[10px] font-mono">
-                      <span className="text-zinc-500">{item.label}</span>
-                      <span className="text-zinc-300">{item.value}{item.unit}</span>
-                    </div>
-                    <div className="h-1 bg-zinc-800 rounded-full overflow-hidden">
-                      <motion.div
-                        className={`h-full rounded-full ${item.color}`}
-                        initial={{ width: 0 }}
-                        whileInView={{ width: `${(item.value / 100) * 100}%` }}
-                        viewport={{ once: true }}
-                        transition={{ duration: 0.8, ease: "easeOut" }}
-                      />
-                    </div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Wifi className="w-3.5 h-3.5 text-cyan-400" />
+                    <span className="text-xs font-mono text-zinc-300">Network Packet Loss</span>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Circuit Breaker Stats */}
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase">
-                Circuit Breaker Events
-              </div>
-              <div className="space-y-2">
-                {[
-                  { label: "Trips (30d)", value: "14", trend: "down", color: "text-emerald-400" },
-                  { label: "Half-Open Probes", value: "38", trend: "stable", color: "text-zinc-400" },
-                  { label: "Successful Resets", value: "12", trend: "up", color: "text-emerald-400" },
-                  { label: "Cascading Failures", value: "2", trend: "down", color: "text-emerald-400" },
-                ].map((item) => (
-                  <div key={item.label} className="flex items-center justify-between p-2 rounded-lg bg-zinc-900/60 border border-zinc-800/60">
-                    <span className="text-[11px] font-mono text-zinc-500">{item.label}</span>
-                    <span className={`text-sm font-mono font-bold ${item.color}`}>{item.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* SLO Compliance */}
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase">
-                SLO Compliance Under Chaos
-              </div>
-              <div className="space-y-3">
-                {[
-                  { label: "Availability", target: 99.9, actual: 99.7 },
-                  { label: "P99 Latency", target: 200, actual: 187, unit: "ms" },
-                  { label: "Error Rate", target: 0.1, actual: 0.08, unit: "%" },
-                ].map((item) => {
-                  const pct = Math.min(100, (item.actual / item.target) * 100);
-                  return (
-                    <div key={item.label} className="space-y-1.5">
-                      <div className="flex justify-between text-[10px] font-mono">
-                        <span className="text-zinc-500">{item.label}</span>
-                        <span className="text-emerald-400">
-                          {item.actual}{item.unit ?? "%"} / {item.target}{item.unit ?? "%"}
-                        </span>
-                      </div>
-                      <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-                        <motion.div
-                          className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400"
-                          initial={{ width: 0 }}
-                          whileInView={{ width: `${pct}%` }}
-                          viewport={{ once: true }}
-                          transition={{ duration: 1, ease: "easeOut" }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="mt-4 p-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5">
-                <div className="flex items-center gap-2">
-                  <CheckCircle className="w-4 h-4 text-emerald-400" />
-                  <span className="text-[11px] font-mono text-emerald-400 font-bold">
-                    All SLOs within tolerance
+                  <span
+                    className={`text-xs font-mono font-bold ${
+                      chaos.packetLoss > 50
+                        ? "text-red-400"
+                        : chaos.packetLoss > 20
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                    }`}
+                  >
+                    {chaos.packetLoss.toFixed(1)}%
                   </span>
                 </div>
-                <p className="text-[10px] font-mono text-zinc-500 mt-1 leading-relaxed">
-                  System maintained resilience across 47 chaos experiments in the last 30 days.
-                </p>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={chaos.packetLoss}
+                  onChange={(e) =>
+                    setChaos((prev) => ({ ...prev, packetLoss: parseFloat(e.target.value) }))
+                  }
+                  className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
+                  style={{
+                    background: `linear-gradient(to right, #06b6d4 0%, #06b6d4 ${chaos.packetLoss}%, #27272a ${chaos.packetLoss}%, #27272a 100%)`,
+                  }}
+                />
+                <div className="flex justify-between text-[9px] font-mono text-zinc-600 mt-1">
+                  <span>0%</span>
+                  <span>50%</span>
+                  <span>100%</span>
+                </div>
+              </div>
+
+              {/* Jitter */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-3.5 h-3.5 text-violet-400" />
+                    <span className="text-xs font-mono text-zinc-300">Network Jitter</span>
+                  </div>
+                  <span
+                    className={`text-xs font-mono font-bold ${
+                      chaos.jitter > 250
+                        ? "text-red-400"
+                        : chaos.jitter > 100
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                    }`}
+                  >
+                    {Math.round(chaos.jitter)}ms
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={500}
+                  step={1}
+                  value={chaos.jitter}
+                  onChange={(e) =>
+                    setChaos((prev) => ({ ...prev, jitter: parseFloat(e.target.value) }))
+                  }
+                  className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
+                  style={{
+                    background: `linear-gradient(to right, #8b5cf6 0%, #8b5cf6 ${(chaos.jitter / 500) * 100}%, #27272a ${(chaos.jitter / 500) * 100}%, #27272a 100%)`,
+                  }}
+                />
+                <div className="flex justify-between text-[9px] font-mono text-zinc-600 mt-1">
+                  <span>0ms</span>
+                  <span>250ms</span>
+                  <span>500ms</span>
+                </div>
+              </div>
+
+              {/* CPU Starvation */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Cpu className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="text-xs font-mono text-zinc-300">CPU Starvation</span>
+                  </div>
+                  <span
+                    className={`text-xs font-mono font-bold ${
+                      chaos.cpuStarvation > 60
+                        ? "text-red-400"
+                        : chaos.cpuStarvation > 30
+                        ? "text-amber-400"
+                        : "text-emerald-400"
+                    }`}
+                  >
+                    {chaos.cpuStarvation.toFixed(1)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={chaos.cpuStarvation}
+                  onChange={(e) =>
+                    setChaos((prev) => ({ ...prev, cpuStarvation: parseFloat(e.target.value) }))
+                  }
+                  className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
+                  style={{
+                    background: `linear-gradient(to right, #f59e0b 0%, #f59e0b ${chaos.cpuStarvation}%, #27272a ${chaos.cpuStarvation}%, #27272a 100%)`,
+                  }}
+                />
+                <div className="flex justify-between text-[9px] font-mono text-zinc-600 mt-1">
+                  <span>0%</span>
+                  <span>50%</span>
+                  <span>100%</span>
+                </div>
               </div>
             </div>
-          </div>
-        </motion.section>
 
-        {/* ── Chaos Experiment History ── */}
-        <motion.section
-          variants={fadeInUp}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="rounded-2xl border border-zinc-800/80 bg-zinc-900/40 backdrop-blur-sm p-6 shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_32px_-8px_rgba(0,0,0,0.5)]"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-zinc-800/60 mb-6">
-            <div className="w-8 h-8 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-              <Clock className="w-4 h-4 text-zinc-400" />
+            {/* Action buttons */}
+            <div className="flex gap-3 mt-6">
+              <button
+                onClick={triggerChaosEvent}
+                className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-red-500/15 border border-red-500/30 text-red-400 text-xs font-mono font-semibold hover:bg-red-500/25 transition-all duration-200"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Trigger Chaos Event
+              </button>
+              <button
+                onClick={resetChaos}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800/60 border border-zinc-700/50 text-zinc-400 text-xs font-mono hover:bg-zinc-700/60 transition-all duration-200"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset All
+              </button>
             </div>
-            <div>
-              <h2 className="text-base font-mono font-bold text-zinc-200 tracking-wide">
-                Experiment History
-              </h2>
-              <p className="text-[11px] font-mono text-zinc-600">
-                Recent chaos engineering runs and outcomes
-              </p>
-            </div>
-          </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-[11px] font-mono">
-              <thead>
-                <tr className="border-b border-zinc-800/60">
-                  {["Experiment", "Type", "Duration", "Blast Radius", "Outcome", "MTTR"].map((h) => (
-                    <th key={h} className="text-left text-zinc-600 tracking-widest uppercase pb-3 pr-4">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/40">
-                {[
-                  {
-                    name: "Network Partition v2",
-                    type: "Network",
-                    duration: "15m",
-                    blast: "API Gateway",
-                    outcome: "passed",
-                    mttr: "42s",
-                  },
-                  {
-                    name: "CPU Starvation Burst",
-                    type: "Compute",
-                    duration: "8m",
-                    blast: "Worker Nodes",
-                    outcome: "passed",
-                    mttr: "67s",
-                  },
-                  {
-                    name: "DNS Resolution Failure",
-                    type: "Network",
-                    duration: "5m",
-                    blast: "External Deps",
-                    outcome: "degraded",
-                    mttr: "89s",
-                  },
-                  {
-                    name: "Memory Pressure Spike",
-                    type: "Memory",
-                    duration: "12m",
-                    blast: "DB Pool",
-                    outcome: "passed",
-                    mttr: "31s",
-                  },
-                  {
-                    name: "Cascading Timeout",
-                    type: "Latency",
-                    duration: "20m",
-                    blast: "Full Stack",
-                    outcome: "failed",
-                    mttr: "4m 12s",
-                  },
-                  {
-                    name: "Disk I/O Saturation",
-                    type: "Storage",
-                    duration: "10m",
-                    blast: "Log Writers",
-                    outcome: "passed",
-                    mttr: "28s",
-                  },
-                ].map((row, i) => (
-                  <motion.tr
-                    key={row.name}
-                    initial={{ opacity: 0, x: -12 }}
-                    whileInView={{ opacity: 1, x: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ delay: i * 0.06, duration: 0.4 }}
-                    className="hover:bg-zinc-800/20 transition-colors duration-150"
+            {/* Fault Event Log */}
+            <div className="mt-6">
+              <div className="flex items-center gap-2 mb-3">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                <span className="text-[10px] font-mono text-zinc-400 tracking-widest uppercase">
+                  Recent Fault Events
+                </span>
+              </div>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                <AnimatePresence>
+                  {faultEvents.length === 0 ? (
+                    <div className="text-[10px] font-mono text-zinc-600 text-center py-4">
+                      No fault events — system nominal
+                    </div>
+                  ) : (
+                    faultEvents.slice(0, 5).map((evt) => (
+                      <motion.div
+                        key={evt.id}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0 }}
+                        className="p-2.5 rounded-lg bg-zinc-800/50 border border-zinc-700/40"
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[9px] font-mono text-zinc-500">{evt.timestamp}</span>
+                          <span
+                            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                              SEVERITY_COLORS[evt.severity]
+                            }`}
+                          >
+                            {evt.severity.toUpperCase()}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-zinc-300 font-medium">
+                          {evt.type}
+                        </div>
+                        <div className="text-[9px] font-mono text-zinc-500 mt-0.5">
+                          {evt.impact}
+                        </div>
+                      </motion.div>
+                    ))
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Fault Event Log Terminal */}
+          <motion.div
+            variants={slideInRight}
+            initial="hidden"
+            animate="visible"
+            className="rounded-2xl border border-zinc-700/50 bg-zinc-900/40 backdrop-blur-sm p-6 flex flex-col"
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                <Terminal className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div>
+                <h2 className="text-sm font-mono font-semibold text-white">Pipeline Log Stream</h2>
+                <p className="text-[10px] font-mono text-zinc-500">Real-time chaos & pipeline events</p>
+              </div>
+              <div className="ml-auto flex items-center gap-1.5">
+                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-[9px] font-mono text-zinc-500">LIVE</span>
+              </div>
+            </div>
+
+            {/* Terminal window chrome */}
+            <div className="flex items-center gap-1.5 mb-3">
+              <div className="w-2.5 h-2.5 rounded-full bg-red-500/60" />
+              <div className="w-2.5 h-2.5 rounded-full bg-amber-500/60" />
+              <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/60" />
+              <span className="ml-2 text-[9px] font-mono text-zinc-600">pipeline.log — tail -f</span>
+            </div>
+
+            <div
+              ref={logRef}
+              className="flex-1 overflow-y-auto font-mono text-[10px] leading-relaxed space-y-0.5 min-h-[320px] max-h-[420px]"
+            >
+              {logs.map((line, i) => {
+                const isError = line.includes("ERROR") || line.includes("FAIL");
+                const isWarn = line.includes("WARN");
+                const isChaos = line.includes("CHAOS") || line.includes("chaos");
+                const isPass = line.includes("PASS") || line.includes("✅");
+                return (
+                  <div
+                    key={i}
+                    className={`${
+                      isError
+                        ? "text-red-400"
+                        : isWarn
+                        ? "text-amber-400"
+                        : isChaos
+                        ? "text-violet-400"
+                        : isPass
+                        ? "text-emerald-400"
+                        : "text-zinc-400"
+                    }`}
                   >
-                    <td className="py-3 pr-4 text-zinc-300 font-bold">{row.name}</td>
-                    <td className="py-3 pr-4 text-zinc-500">{row.type}</td>
-                    <td className="py-3 pr-4 text-zinc-500">{row.duration}</td>
-                    <td className="py-3 pr-4 text-zinc-500">{row.blast}</td>
-                    <td className="py-3 pr-4">
-                      <span className={`px-2 py-0.5 rounded text-[9px] tracking-widest uppercase font-bold ${
-                        row.outcome === "passed"
-                          ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
-                          : row.outcome === "degraded"
-                          ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
-                          : "bg-red-500/10 text-red-400 border border-red-500/30"
-                      }`}>
-                        {row.outcome}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-4 text-zinc-400">{row.mttr}</td>
-                  </motion.tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </motion.section>
+                    {line}
+                  </div>
+                );
+              })}
+              {logs.length === 0 && (
+                <div className="text-zinc-600">Waiting for pipeline events...</div>
+              )}
+            </div>
+          </motion.div>
+        </div>
 
-        {/* ── Footer note ── */}
+        {/* ── SECTION 5: Pipeline Metrics ── */}
         <motion.div
-          variants={fadeIn}
+          variants={staggerContainer}
           initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true }}
-          className="flex items-center justify-center gap-3 py-4"
+          animate="visible"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-4"
         >
-          <div className="h-px flex-1 bg-zinc-800/60" />
-          <span className="text-[10px] font-mono text-zinc-600 tracking-widest uppercase">
-            Chaos Engineering by {CANDIDATE_NAME} — {CANDIDATE_COMPANY}
-          </span>
-          <div className="h-px flex-1 bg-zinc-800/60" />
+          {[
+            {
+              label: "Pass Rate",
+              value: `${passRate}%`,
+              icon: <CheckCircle className="w-4 h-4" />,
+              color: passRate >= 80 ? "emerald" : passRate >= 60 ? "amber" : "red",
+              sub: `${passedCount}/${stages.length} stages`,
+            },
+            {
+              label: "Total Stages",
+              value: `${stages.length}`,
+              icon: <Layers className="w-4 h-4" />,
+              color: "cyan",
+              sub: "in pipeline",
+            },
+            {
+              label: "Avg Duration",
+              value:
+                passedCount > 0
+                  ? formatMs(Math.round(totalDuration / passedCount))
+                  : "—",
+              icon: <Clock className="w-4 h-4" />,
+              color: "violet",
+              sub: "per stage",
+            },
+            {
+              label: "Quality Gate",
+              value: qualityGate,
+              icon:
+                qualityGate === "PASSED" ? (
+                  <Shield className="w-4 h-4" />
+                ) : qualityGate === "FAILED" ? (
+                  <XCircle className="w-4 h-4" />
+                ) : (
+                  <Clock className="w-4 h-4" />
+                ),
+              color:
+                qualityGate === "PASSED"
+                  ? "emerald"
+                  : qualityGate === "FAILED"
+                  ? "red"
+                  : "zinc",
+              sub: "overall status",
+            },
+          ].map((card) => (
+            <motion.div
+              key={card.label}
+              variants={scaleIn}
+              className={`rounded-xl border p-5 ${
+                card.color === "emerald"
+                  ? "border-emerald-500/30 bg-emerald-500/5"
+                  : card.color === "cyan"
+                  ? "border-cyan-500/30 bg-cyan-500/5"
+                  : card.color === "violet"
+                  ? "border-violet-500/30 bg-violet-500/5"
+                  : card.color === "amber"
+                  ? "border-amber-500/30 bg-amber-500/5"
+                  : card.color === "red"
+                  ? "border-red-500/30 bg-red-500/5"
+                  : "border-zinc-700/40 bg-zinc-800/20"
+              }`}
+            >
+              <div
+                className={`flex items-center gap-2 mb-3 ${
+                  card.color === "emerald"
+                    ? "text-emerald-400"
+                    : card.color === "cyan"
+                    ? "text-cyan-400"
+                    : card.color === "violet"
+                    ? "text-violet-400"
+                    : card.color === "amber"
+                    ? "text-amber-400"
+                    : card.color === "red"
+                    ? "text-red-400"
+                    : "text-zinc-400"
+                }`}
+              >
+                {card.icon}
+                <span className="text-[10px] font-mono tracking-widest uppercase text-zinc-500">
+                  {card.label}
+                </span>
+              </div>
+              <div
+                className={`text-2xl font-mono font-bold mb-1 ${
+                  card.color === "emerald"
+                    ? "text-emerald-400"
+                    : card.color === "cyan"
+                    ? "text-cyan-400"
+                    : card.color === "violet"
+                    ? "text-violet-400"
+                    : card.color === "amber"
+                    ? "text-amber-400"
+                    : card.color === "red"
+                    ? "text-red-400"
+                    : "text-zinc-300"
+                }`}
+              >
+                {card.value}
+              </div>
+              <div className="text-[10px] font-mono text-zinc-500">{card.sub}</div>
+            </motion.div>
+          ))}
         </motion.div>
       </div>
-    </main>
+    </div>
   );
 }

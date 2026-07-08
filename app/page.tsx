@@ -1,17 +1,10 @@
 "use client";
 
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { useState, useEffect, useRef } from "react";
+import { motion } from "framer-motion";
 import Link from "next/link";
-import { Activity, Shield, Zap, Terminal, GitBranch, CheckCircle, AlertCircle, Clock, ArrowRight, Star, Mail, Code2 as Github, Briefcase as Linkedin, ChevronRight, Circle, Layers, Eye, FileCode, Settings } from 'lucide-react';
-import { useEffect, useRef, useState } from "react";
-import {
-  fadeInUp,
-  fadeIn,
-  staggerContainer,
-  scaleIn,
-  slideInLeft,
-  slideInRight,
-} from "@/lib/motion";
+import { Activity, Mail, Phone, MapPin, ExternalLink, CheckCircle, XCircle, Clock, Zap, Shield, GitBranch, Terminal, TrendingUp, TrendingDown, ChevronRight, Code2, Globe, BarChart3, Cpu, Radio } from 'lucide-react';
+import { fadeInUp, fadeIn, staggerContainer, scaleIn, slideInLeft, slideInRight } from "@/lib/motion";
 import {
   CANDIDATE_NAME,
   CANDIDATE_ROLE,
@@ -21,989 +14,875 @@ import {
   CANDIDATE_GITHUB,
 } from "@/lib/data";
 
-// ─── Inline data ────────────────────────────────────────────────────────────
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+interface SparkPoint {
+  value: number;
+}
+
+interface TestRun {
+  id: string;
+  suite: string;
+  status: "passed" | "failed" | "running";
+  duration: string;
+  cases: number;
+  timestamp: string;
+}
+
+interface SkillBadge {
+  name: string;
+  category: string;
+  level: number;
+  color: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
 
 const EXPERTISE_PILLARS = [
   {
-    icon: "terminal",
+    icon: Terminal,
     label: "Test Automation",
     value: "400+",
     sub: "Playwright scenarios",
     color: "emerald",
-    detail:
-      "End-to-end automation frameworks built with Playwright and Python, covering UI, API, and integration layers with parallel execution.",
+    description:
+      "End-to-end automation frameworks built with Playwright covering UI, API, and integration layers with parallel execution.",
   },
   {
-    icon: "zap",
+    icon: Zap,
     label: "Performance Engineering",
     value: "10K",
     sub: "concurrent users sustained",
     color: "amber",
-    detail:
-      "JMeter and K6 load plans stress-tested to 10,000 concurrent users, with P99 latency targets enforced at the CI gate.",
+    description:
+      "JMeter load plans stress-tested to 10,000 concurrent users with P99 latency targets enforced at the CI gate.",
   },
   {
-    icon: "shield",
+    icon: Shield,
     label: "Chaos Engineering",
     value: "62%",
     sub: "production incidents reduced",
     color: "violet",
-    detail:
+    description:
       "Fault injection protocols and chaos experiments that surface hidden failure modes before they reach production.",
   },
   {
-    icon: "git-branch",
+    icon: GitBranch,
     label: "CI/CD Quality Gates",
     value: "45 min",
     sub: "regression cycle (was 8 hrs)",
-    color: "sky",
-    detail:
+    color: "cyan",
+    description:
       "GitHub Actions pipelines with Allure reporting, parallel sharding, and automated quality gates blocking broken builds.",
   },
 ];
 
-const LIVE_METRICS = [
-  { label: "Test Coverage", value: "98.7%", delta: "+0.3%", up: true },
-  { label: "Pass Rate", value: "98.7%", delta: "+1.2%", up: true },
-  { label: "Avg P99 Latency", value: "142ms", delta: "-18ms", up: true },
-  { label: "Flakiness Index", value: "0.4%", delta: "-0.1%", up: true },
-  { label: "Active Test Runs", value: "3", delta: "live", up: true },
-  { label: "Defects Caught", value: "847", delta: "+12 today", up: true },
+const TECH_STACK: SkillBadge[] = [
+  { name: "Playwright", category: "Automation", level: 95, color: "emerald" },
+  { name: "Postman", category: "API", level: 92, color: "amber" },
+  { name: "JMeter", category: "Performance", level: 88, color: "cyan" },
+  { name: "Selenium", category: "Automation", level: 90, color: "emerald" },
+  { name: "Python", category: "Language", level: 88, color: "violet" },
+  { name: "TypeScript", category: "Language", level: 82, color: "cyan" },
+  { name: "Docker", category: "DevOps", level: 80, color: "amber" },
+  { name: "GitHub Actions", category: "CI/CD", level: 85, color: "emerald" },
+  { name: "MySQL", category: "Database", level: 85, color: "cyan" },
+  { name: "MongoDB", category: "Database", level: 75, color: "amber" },
+  { name: "Git", category: "DevOps", level: 90, color: "emerald" },
+  { name: "ClickUp / Jira", category: "Management", level: 90, color: "violet" },
 ];
 
-const TECH_STACK = [
-  { name: "Playwright", cat: "Automation", level: 95 },
-  { name: "Selenium", cat: "Automation", level: 90 },
-  { name: "JMeter", cat: "Performance", level: 88 },
-  { name: "Cypress", cat: "Automation", level: 85 },
-  { name: "Postman", cat: "API", level: 92 },
-  { name: "Python", cat: "Language", level: 88 },
-  { name: "TypeScript", cat: "Language", level: 82 },
-  { name: "Docker", cat: "DevOps", level: 80 },
-  { name: "GitHub Actions", cat: "CI/CD", level: 85 },
-  { name: "K6", cat: "Performance", level: 75 },
-  { name: "Allure", cat: "Reporting", level: 82 },
-  { name: "Mutation Testing", cat: "Advanced", level: 80 },
+const RECENT_RUNS: TestRun[] = [
+  { id: "RUN-4821", suite: "Veridat E2E Checkout Flow", status: "passed", duration: "2m 14s", cases: 48, timestamp: "2 min ago" },
+  { id: "RUN-4820", suite: "API Contract Suite — Veridat", status: "passed", duration: "0m 58s", cases: 120, timestamp: "8 min ago" },
+  { id: "RUN-4819", suite: "Auth & RBAC Regression", status: "failed", duration: "1m 33s", cases: 34, timestamp: "15 min ago" },
+  { id: "RUN-4818", suite: "JMeter Performance Baseline", status: "passed", duration: "5m 02s", cases: 12, timestamp: "31 min ago" },
+  { id: "RUN-4817", suite: "Mutation Coverage Scan", status: "running", duration: "3m 41s", cases: 200, timestamp: "live" },
+  { id: "RUN-4816", suite: "Smoke Suite — Admin Panel", status: "passed", duration: "0m 22s", cases: 18, timestamp: "1 hr ago" },
 ];
 
-const EXPERIENCE_TIMELINE = [
-  {
-    role: "SQA Engineer",
-    company: "DaticsAI",
-    period: "2023 — Present",
-    location: "Islamabad, PK",
-    current: true,
-    highlights: [
-      "Built Playwright E2E suite covering 400+ scenarios",
-      "Reduced regression cycle from 8 hrs to 45 min",
-      "Chaos engineering cut production incidents by 62%",
-      "JMeter plans sustaining 10,000 concurrent users",
-    ],
-    tech: ["Playwright", "Python", "JMeter", "GitHub Actions", "Docker"],
-  },
-  {
-    role: "QA Engineer Intern",
-    company: "TechVentures PK",
-    period: "2022 — 2023",
-    location: "Islamabad, PK",
-    current: false,
-    highlights: [
-      "Authored 200+ test cases in TestRail",
-      "Automated 60% of regression suite with Selenium",
-      "Identified 45 critical defects during UAT",
-    ],
-    tech: ["Selenium", "Java", "TestRail", "JIRA", "Postman"],
-  },
-];
+// ─── Utility ─────────────────────────────────────────────────────────────────
 
-const FEATURED_PROJECTS = [
-  {
-    title: "Veridat Marketplace QE Platform",
-    tag: "Production",
-    tagColor: "emerald",
-    description:
-      "Full-stack quality engineering system for a data marketplace. Playwright-based E2E suite, JMeter performance harness, and GitHub Actions CI gate with Allure dashboards.",
-    metrics: ["400+ scenarios", "98.7% coverage", "45 min regression"],
-    tech: ["Playwright", "Python", "JMeter", "Allure", "Docker"],
-    href: "/automation",
-  },
-  {
-    title: "Chaos Engineering Protocol Suite",
-    tag: "Advanced",
-    tagColor: "violet",
-    description:
-      "Fault injection framework that simulates network partitions, latency spikes, and dependency failures. Reduced production incidents by 62% in the first quarter of deployment.",
-    metrics: ["62% fewer incidents", "12 fault types", "Auto-remediation"],
-    tech: ["Python", "Docker", "GitHub Actions", "K6"],
-    href: "/pipeline",
-  },
-  {
-    title: "Mutation Testing Coverage Analyzer",
-    tag: "Research",
-    tagColor: "amber",
-    description:
-      "Custom mutation testing pipeline using mutmut and Stryker to measure true test suite effectiveness beyond line coverage. Surfaces surviving mutants and weak assertion zones.",
-    metrics: ["80% mutation score", "Stryker + mutmut", "CI integrated"],
-    tech: ["Python", "Stryker", "mutmut", "TypeScript"],
-    href: "/methodology",
-  },
-];
+function generatePoisson(lambda: number): number {
+  let L = Math.exp(-lambda);
+  let k = 0;
+  let p = 1;
+  do {
+    k++;
+    p *= Math.random();
+  } while (p > L);
+  return k - 1;
+}
 
-const CERTIFICATIONS = [
-  { name: "ISTQB Foundation Level", issuer: "ISTQB", year: "2023" },
-  { name: "Playwright Advanced Automation", issuer: "Test Automation U", year: "2023" },
-  { name: "AWS Cloud Practitioner", issuer: "Amazon Web Services", year: "2024" },
-];
+function buildSparklinePath(points: SparkPoint[], width: number, height: number): string {
+  if (points.length < 2) return "";
+  const min = Math.min(...points.map((p) => p.value));
+  const max = Math.max(...points.map((p) => p.value));
+  const range = max - min || 1;
+  const step = width / (points.length - 1);
+  return points
+    .map((p, i) => {
+      const x = i * step;
+      const y = height - ((p.value - min) / range) * (height - 4) - 2;
+      return `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(" ");
+}
 
-// ─── Sub-components ──────────────────────────────────────────────────────────
+// ─── CSS Quantum Orb ─────────────────────────────────────────────────────────
 
-function PulsingDot({ color = "emerald" }: { color?: string }) {
-  const cls =
-    color === "emerald"
-      ? "bg-emerald-400"
-      : color === "amber"
-      ? "bg-amber-400"
-      : color === "violet"
-      ? "bg-violet-400"
-      : "bg-sky-400";
+function QuantumOrbCSS() {
   return (
-    <span className="relative flex h-2 w-2">
-      <span
-        className={`animate-ping absolute inline-flex h-full w-full rounded-full ${cls} opacity-60`}
+    <div className="relative w-72 h-72 flex items-center justify-center">
+      {/* Outer glow */}
+      <div className="absolute inset-0 rounded-full bg-emerald-500/5 blur-2xl" />
+
+      {/* Ring 1 — slowest */}
+      <div
+        className="absolute w-64 h-64 rounded-full border border-emerald-500/20"
+        style={{ animation: "spin 18s linear infinite" }}
+      >
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981]" />
+      </div>
+
+      {/* Ring 2 — medium, tilted */}
+      <div
+        className="absolute w-52 h-52 rounded-full border border-cyan-500/25"
+        style={{ animation: "spin 12s linear infinite reverse", transform: "rotateX(60deg)" }}
+      >
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_#06b6d4]" />
+      </div>
+
+      {/* Ring 3 — fast, tilted other axis */}
+      <div
+        className="absolute w-40 h-40 rounded-full border border-emerald-400/30"
+        style={{ animation: "spin 7s linear infinite", transform: "rotateY(60deg)" }}
+      >
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_#34d399]" />
+      </div>
+
+      {/* Ring 4 — diagonal */}
+      <div
+        className="absolute w-56 h-56 rounded-full border border-cyan-400/15"
+        style={{ animation: "spin 22s linear infinite", transform: "rotate3d(1,1,0,55deg)" }}
       />
-      <span className={`relative inline-flex rounded-full h-2 w-2 ${cls}`} />
-    </span>
+
+      {/* Ring 5 — inner fast */}
+      <div
+        className="absolute w-28 h-28 rounded-full border border-emerald-500/40"
+        style={{ animation: "spin 4s linear infinite reverse" }}
+      >
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-emerald-500" />
+      </div>
+
+      {/* Core orb */}
+      <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-emerald-500/30 to-cyan-500/20 border border-emerald-500/40 flex items-center justify-center shadow-[0_0_40px_rgba(16,185,129,0.3)]">
+        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-400/60 to-cyan-400/40 blur-sm" />
+        <div className="absolute inset-0 rounded-full bg-gradient-to-br from-emerald-500/10 to-transparent" />
+      </div>
+
+      {/* Floating particles */}
+      {[0, 60, 120, 180, 240, 300].map((deg, i) => (
+        <div
+          key={i}
+          className="absolute w-1 h-1 rounded-full bg-emerald-400/60"
+          style={{
+            top: `${50 + 42 * Math.sin((deg * Math.PI) / 180)}%`,
+            left: `${50 + 42 * Math.cos((deg * Math.PI) / 180)}%`,
+            animation: `pulse ${1.5 + i * 0.3}s ease-in-out infinite alternate`,
+          }}
+        />
+      ))}
+    </div>
   );
 }
 
-function IconFor({ name }: { name: string }) {
-  if (name === "terminal") return <Terminal className="w-5 h-5" />;
-  if (name === "zap") return <Zap className="w-5 h-5" />;
-  if (name === "shield") return <Shield className="w-5 h-5" />;
-  if (name === "git-branch") return <GitBranch className="w-5 h-5" />;
-  return <Circle className="w-5 h-5" />;
-}
+// ─── Sparkline SVG ────────────────────────────────────────────────────────────
 
-function colorClasses(color: string) {
-  if (color === "emerald")
-    return {
-      bg: "bg-emerald-500/10",
-      border: "border-emerald-500/20",
-      text: "text-emerald-400",
-      bar: "bg-emerald-500",
-      glow: "shadow-[0_0_24px_rgba(16,185,129,0.15)]",
-    };
-  if (color === "amber")
-    return {
-      bg: "bg-amber-500/10",
-      border: "border-amber-500/20",
-      text: "text-amber-400",
-      bar: "bg-amber-500",
-      glow: "shadow-[0_0_24px_rgba(245,158,11,0.15)]",
-    };
-  if (color === "violet")
-    return {
-      bg: "bg-violet-500/10",
-      border: "border-violet-500/20",
-      text: "text-violet-400",
-      bar: "bg-violet-500",
-      glow: "shadow-[0_0_24px_rgba(139,92,246,0.15)]",
-    };
-  return {
-    bg: "bg-sky-500/10",
-    border: "border-sky-500/20",
-    text: "text-sky-400",
-    bar: "bg-sky-500",
-    glow: "shadow-[0_0_24px_rgba(14,165,233,0.15)]",
-  };
-}
+function SparklineSVG({
+  points,
+  color,
+  width = 200,
+  height = 48,
+  filled = false,
+}: {
+  points: SparkPoint[];
+  color: string;
+  width?: number;
+  height?: number;
+  filled?: boolean;
+}) {
+  const path = buildSparklinePath(points, width, height);
+  if (!path) return null;
 
-// ─── Animated Sparkline ──────────────────────────────────────────────────────
-
-function Sparkline({ color = "#10b981" }: { color?: string }) {
-  const [points, setPoints] = useState<number[]>([40, 45, 38, 52, 48, 55, 50, 60, 54, 62]);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      setPoints((prev) => {
-        const next = [...prev.slice(1), Math.max(20, Math.min(80, (prev[prev.length - 1] ?? 50) + (Math.random() - 0.45) * 12))];
-        return next;
-      });
-    }, 900);
-    return () => clearInterval(id);
-  }, []);
-
-  const w = 120;
-  const h = 40;
-  const xs = points.map((_, i) => (i / (points.length - 1)) * w);
-  const ys = points.map((v) => h - (v / 100) * h);
-  const d = xs.map((x, i) => `${i === 0 ? "M" : "L"} ${x} ${ys[i]}`).join(" ");
+  const fillPath = path + ` L ${width} ${height} L 0 ${height} Z`;
 
   return (
-    <svg width={w} height={h} className="overflow-visible">
-      <defs>
-        <linearGradient id={`sg-${color.replace("#", "")}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.3" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible">
+      {filled && (
+        <path d={fillPath} fill={color} fillOpacity={0.08} />
+      )}
       <path
-        d={`${d} L ${w} ${h} L 0 ${h} Z`}
-        fill={`url(#sg-${color.replace("#", "")})`}
+        d={path}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={xs[xs.length - 1] ?? 0} cy={ys[ys.length - 1] ?? 0} r="3" fill={color} />
+      {/* Last point dot */}
+      {points.length > 0 && (() => {
+        const last = points[points.length - 1];
+        const min = Math.min(...points.map((p) => p.value));
+        const max = Math.max(...points.map((p) => p.value));
+        const range = max - min || 1;
+        const x = (points.length - 1) * (width / (points.length - 1));
+        const y = height - ((last.value - min) / range) * (height - 4) - 2;
+        return (
+          <circle cx={x} cy={y} r={2.5} fill={color} />
+        );
+      })()}
     </svg>
   );
 }
 
-// ─── Telemetry Bar ───────────────────────────────────────────────────────────
+// ─── Bar Sparkline ────────────────────────────────────────────────────────────
 
-function TelemetryBar() {
-  const [metrics, setMetrics] = useState(
-    LIVE_METRICS.map((m) => ({ ...m }))
+function BarSparkline({
+  points,
+  color,
+  width = 200,
+  height = 48,
+}: {
+  points: SparkPoint[];
+  color: string;
+  width?: number;
+  height?: number;
+}) {
+  if (points.length === 0) return null;
+  const max = Math.max(...points.map((p) => p.value)) || 1;
+  const barW = width / points.length - 1;
+
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+      {points.map((p, i) => {
+        const barH = (p.value / max) * (height - 4);
+        return (
+          <rect
+            key={i}
+            x={i * (barW + 1)}
+            y={height - barH - 2}
+            width={barW}
+            height={barH}
+            fill={color}
+            fillOpacity={0.7}
+            rx={1}
+          />
+        );
+      })}
+    </svg>
   );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
+
+export default function MissionControlPage() {
+  // ── Live metrics state ──
+  const [coverage] = useState(98.7);
+  const [passRate, setPassRate] = useState(98.7);
+  const [p99Display, setP99Display] = useState(142);
+  const [flakinessIndex] = useState(0.4);
+  const [activeRuns, setActiveRuns] = useState(3);
+  const [defectsCaught, setDefectsCaught] = useState(847);
+
+  // ── Telemetry data arrays ──
+  const [throughputPoints, setThroughputPoints] = useState<SparkPoint[]>(() =>
+    Array.from({ length: 20 }, () => ({ value: 200 + Math.random() * 600 }))
+  );
+  const [p99Points, setP99Points] = useState<SparkPoint[]>(() =>
+    Array.from({ length: 20 }, () => ({ value: 80 + Math.random() * 120 }))
+  );
+  const [flakinessPoints, setFlakinessPoints] = useState<SparkPoint[]>(() =>
+    Array.from({ length: 20 }, () => ({ value: Math.random() * 0.8 }))
+  );
+
+  // ── Throughput current ──
+  const [throughputCurrent, setThroughputCurrent] = useState(487);
+  const [p99Current, setP99Current] = useState(142);
+  const [flakinessCurrent, setFlakinessCurrent] = useState(0.024 * 0.4 * 0.4);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setMetrics((prev) =>
-        prev.map((m) => ({ ...m }))
-      );
-    }, 3000);
-    return () => clearInterval(id);
+    const interval = setInterval(() => {
+      // Throughput — Poisson simulation
+      const lambda = 480;
+      const newRps = lambda + generatePoisson(40) * 5 - 100 + Math.random() * 200;
+      setThroughputCurrent(Math.round(newRps));
+      setThroughputPoints((prev) => {
+        const next = [...prev.slice(-19), { value: newRps }];
+        return next;
+      });
+
+      // P99 Latency
+      const newP99 = 100 + Math.random() * 120;
+      setP99Current(Math.round(newP99));
+      setP99Display(Math.round(newP99));
+      setP99Points((prev) => [...prev.slice(-19), { value: newP99 }]);
+
+      // Flakiness — variance model σ² × 0.024
+      const sigma2 = Math.random() * 0.8;
+      const fi = sigma2 * 0.024;
+      setFlakinessCurrent(fi);
+      setFlakinessPoints((prev) => [...prev.slice(-19), { value: fi }]);
+
+      // Other metrics
+      setPassRate((r) => Math.max(96, Math.min(99.9, r + (Math.random() - 0.5) * 0.3)));
+      setActiveRuns((r) => Math.max(1, Math.min(8, r + (Math.random() > 0.8 ? (Math.random() > 0.5 ? 1 : -1) : 0))));
+      setDefectsCaught((d) => d + (Math.random() > 0.85 ? 1 : 0));
+    }, 2000);
+    return () => clearInterval(interval);
   }, []);
 
-  return (
-    <div className="w-full overflow-x-auto">
-      <div className="flex gap-3 min-w-max px-1 py-1">
-        {metrics.map((m, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-3 px-4 py-2 rounded-lg bg-zinc-900/60 border border-zinc-800/60 backdrop-blur-sm"
-          >
-            <PulsingDot color={m.up ? "emerald" : "amber"} />
-            <span className="text-xs font-mono text-zinc-500">{m.label}</span>
-            <span className="text-sm font-mono font-bold text-zinc-100">{m.value}</span>
-            <span className={`text-xs font-mono ${m.up ? "text-emerald-400" : "text-red-400"}`}>
-              {m.delta}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+  const pillarColorMap: Record<string, { border: string; text: string; bg: string; glow: string }> = {
+    emerald: { border: "border-emerald-500/30", text: "text-emerald-400", bg: "bg-emerald-500/10", glow: "shadow-[0_0_20px_rgba(16,185,129,0.15)]" },
+    amber: { border: "border-amber-500/30", text: "text-amber-400", bg: "bg-amber-500/10", glow: "shadow-[0_0_20px_rgba(245,158,11,0.15)]" },
+    violet: { border: "border-violet-500/30", text: "text-violet-400", bg: "bg-violet-500/10", glow: "shadow-[0_0_20px_rgba(139,92,246,0.15)]" },
+    cyan: { border: "border-cyan-500/30", text: "text-cyan-400", bg: "bg-cyan-500/10", glow: "shadow-[0_0_20px_rgba(6,182,212,0.15)]" },
+  };
 
-// ─── Grid Matrix Background ──────────────────────────────────────────────────
-
-function GridMatrix() {
-  return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none">
-      <div
-        className="absolute inset-0 opacity-[0.03]"
-        style={{
-          backgroundImage:
-            "linear-gradient(rgba(16,185,129,1) 1px, transparent 1px), linear-gradient(90deg, rgba(16,185,129,1) 1px, transparent 1px)",
-          backgroundSize: "48px 48px",
-        }}
-      />
-      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#09090b]" />
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] rounded-full bg-emerald-500/5 blur-[120px]" />
-      <div className="absolute top-1/3 right-1/4 w-[300px] h-[300px] rounded-full bg-violet-500/4 blur-[80px]" />
-    </div>
-  );
-}
-
-// ─── Hero Section ────────────────────────────────────────────────────────────
-
-function HeroSection() {
-  const shouldReduce = useReducedMotion();
-
-  const containerVariants: Variants = {
-    hidden: {},
-    visible: {
-      transition: { staggerChildren: shouldReduce ? 0 : 0.12, delayChildren: 0.1 },
-    },
+  const skillColorMap: Record<string, { bar: string; badge: string }> = {
+    emerald: { bar: "bg-emerald-500", badge: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" },
+    amber: { bar: "bg-amber-500", badge: "bg-amber-500/10 text-amber-400 border-amber-500/20" },
+    cyan: { bar: "bg-cyan-500", badge: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20" },
+    violet: { bar: "bg-violet-500", badge: "bg-violet-500/10 text-violet-400 border-violet-500/20" },
   };
 
   return (
-    <section className="relative min-h-screen flex flex-col justify-center pt-24 pb-16 overflow-hidden">
-      <GridMatrix />
+    <div className="min-h-screen bg-[#09090b] text-white">
+      {/* ── SECTION 1: HERO ─────────────────────────────────────────────────── */}
+      <section className="relative pt-24 pb-16 px-4 sm:px-6 lg:px-8 overflow-hidden">
+        {/* Background glows */}
+        <div className="absolute top-0 left-1/4 w-96 h-96 bg-emerald-500/5 rounded-full blur-[100px] pointer-events-none" />
+        <div className="absolute top-20 right-1/4 w-80 h-80 bg-cyan-500/5 rounded-full blur-[100px] pointer-events-none" />
 
-      {/* Telemetry bar */}
-      <div className="relative z-10 mb-12">
-        <TelemetryBar />
-      </div>
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-        <motion.div
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-          className="grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
-        >
-          {/* Left: Identity */}
-          <div className="space-y-8">
-            {/* Status badge */}
-            <motion.div variants={fadeInUp} className="flex items-center gap-3">
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 backdrop-blur-sm">
-                <PulsingDot color="emerald" />
-                <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase">
-                  Available for Opportunities
-                </span>
-              </div>
-            </motion.div>
-
-            {/* Name + role */}
-            <motion.div variants={fadeInUp} className="space-y-3">
-              <div className="text-xs font-mono text-zinc-500 tracking-[0.3em] uppercase">
-                Quality Engineering Command Center
-              </div>
-              <h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-zinc-100 leading-[1.05]">
-                {CANDIDATE_NAME}
-              </h1>
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-xl font-mono text-emerald-400">{CANDIDATE_ROLE}</span>
-                <span className="text-zinc-600">at</span>
-                <span className="text-xl font-mono text-zinc-300">{CANDIDATE_COMPANY}</span>
-              </div>
-            </motion.div>
-
-            {/* Bio */}
-            <motion.p
-              variants={fadeInUp}
-              className="text-base text-zinc-400 leading-relaxed max-w-lg text-pretty"
+        <div className="max-w-7xl mx-auto">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+            {/* Left — Profile */}
+            <motion.div
+              variants={staggerContainer}
+              initial="hidden"
+              animate="visible"
+              className="space-y-6"
             >
-              Building mission-critical quality engineering systems that catch failures before
-              users do. Specializing in high-throughput automation, chaos engineering, and
-              performance validation at scale. Every test is a contract. Every pipeline is a
-              promise.
-            </motion.p>
-
-            {/* Key stats row */}
-            <motion.div variants={fadeInUp} className="grid grid-cols-3 gap-4">
-              {[
-                { v: "400+", l: "Test Scenarios" },
-                { v: "98.7%", l: "Coverage" },
-                { v: "62%", l: "Incidents Reduced" },
-              ].map((s) => (
-                <div key={s.l} className="space-y-1">
-                  <div className="text-2xl font-bold font-mono text-zinc-100">{s.v}</div>
-                  <div className="text-xs font-mono text-zinc-500">{s.l}</div>
+              {/* System Online Badge */}
+              <motion.div variants={fadeInUp} className="flex items-center gap-3">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                  </span>
+                  <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase">System Online</span>
                 </div>
-              ))}
+                <span className="text-xs font-mono text-zinc-500">QE Command Center v2.4.1</span>
+              </motion.div>
+
+              {/* Name */}
+              <motion.div variants={fadeInUp}>
+                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight">
+                  <span className="bg-gradient-to-r from-emerald-400 via-emerald-300 to-cyan-400 bg-clip-text text-transparent">
+                    {CANDIDATE_NAME}
+                  </span>
+                </h1>
+                <p className="mt-2 text-xl sm:text-2xl font-mono text-zinc-300 tracking-wide">
+                  {CANDIDATE_ROLE}
+                </p>
+              </motion.div>
+
+              {/* Company Badge */}
+              <motion.div variants={fadeInUp}>
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700/60 bg-zinc-900/60">
+                  <div className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="font-mono text-sm text-zinc-300">{CANDIDATE_COMPANY}</span>
+                  <span className="text-zinc-600">•</span>
+                  <MapPin className="w-3.5 h-3.5 text-zinc-500" />
+                  <span className="font-mono text-sm text-zinc-400">Lahore, Pakistan</span>
+                </div>
+              </motion.div>
+
+              {/* Summary */}
+              <motion.p
+                variants={fadeInUp}
+                className="text-zinc-400 leading-relaxed max-w-xl text-sm sm:text-base"
+              >
+                SQA Engineer skilled in modern testing techniques across the entire Software Development
+                Lifecycle (SDLC). Experienced in functional, regression, usability, compatibility,
+                exploratory, and performance testing using{" "}
+                <span className="text-emerald-400 font-mono">Postman</span>,{" "}
+                <span className="text-cyan-400 font-mono">JMeter</span>, and{" "}
+                <span className="text-emerald-400 font-mono">Playwright</span>. Currently validating
+                the{" "}
+                <span className="text-amber-400 font-mono">Veridat Data Marketplace</span> at DaticsAI
+                — end-to-end across Web, Desktop, and Admin Panel modules.
+              </motion.p>
+
+              {/* Contact Links */}
+              <motion.div variants={fadeInUp} className="flex flex-wrap gap-3">
+                <a
+                  href="tel:+923007228384"
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-700/60 bg-zinc-900/40 hover:border-emerald-500/40 hover:bg-emerald-500/5 transition-all duration-200 text-sm font-mono text-zinc-400 hover:text-emerald-400"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  +92 300-7228384
+                </a>
+                <a
+                  href={`mailto:raomali005@gmail.com`}
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-700/60 bg-zinc-900/40 hover:border-cyan-500/40 hover:bg-cyan-500/5 transition-all duration-200 text-sm font-mono text-zinc-400 hover:text-cyan-400"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  raomali005@gmail.com
+                </a>
+                <a
+                  href={CANDIDATE_LINKEDIN}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-700/60 bg-zinc-900/40 hover:border-emerald-500/40 hover:bg-emerald-500/5 transition-all duration-200 text-sm font-mono text-zinc-400 hover:text-emerald-400"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  LinkedIn
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href={CANDIDATE_GITHUB}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-700/60 bg-zinc-900/40 hover:border-cyan-500/40 hover:bg-cyan-500/5 transition-all duration-200 text-sm font-mono text-zinc-400 hover:text-cyan-400"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  GitHub
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </motion.div>
+
+              {/* CTA Buttons */}
+              <motion.div variants={fadeInUp} className="flex flex-wrap gap-3 pt-2">
+                <Link
+                  href="/automation"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-sm transition-all duration-200 shadow-[0_0_20px_rgba(16,185,129,0.3)] hover:shadow-[0_0_30px_rgba(16,185,129,0.5)]"
+                >
+                  <Terminal className="w-4 h-4" />
+                  View Automation Suite
+                  <ChevronRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  href="/pipeline"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg border border-zinc-700 bg-zinc-900/60 hover:border-emerald-500/40 text-zinc-300 hover:text-emerald-400 font-semibold text-sm transition-all duration-200"
+                >
+                  <GitBranch className="w-4 h-4" />
+                  Pipeline Gate
+                </Link>
+              </motion.div>
             </motion.div>
 
-            {/* CTAs */}
-            <motion.div variants={fadeInUp} className="flex flex-wrap gap-3">
-              <Link
-                href="/automation"
-                className="group flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-mono font-semibold text-sm transition-all duration-200 shadow-[0_0_24px_rgba(16,185,129,0.3)] hover:shadow-[0_0_32px_rgba(16,185,129,0.5)]"
-              >
-                View Automation Suite
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" />
-              </Link>
-              <Link
-                href="/pipeline"
-                className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/60 hover:border-zinc-600 text-zinc-300 font-mono text-sm transition-all duration-200"
-              >
-                Pipeline Gate
-                <ChevronRight className="w-4 h-4" />
-              </Link>
-            </motion.div>
-
-            {/* Contact links */}
-            <motion.div variants={fadeInUp} className="flex items-center gap-4">
-              <a
-                href={CANDIDATE_LINKEDIN}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-xs font-mono text-zinc-500 hover:text-emerald-400 transition-colors duration-200"
-              >
-                <Linkedin className="w-4 h-4" />
-                LinkedIn
-              </a>
-              <a
-                href={CANDIDATE_GITHUB}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-xs font-mono text-zinc-500 hover:text-emerald-400 transition-colors duration-200"
-              >
-                <Github className="w-4 h-4" />
-                GitHub
-              </a>
-              <a
-                href={`mailto:${CANDIDATE_EMAIL}`}
-                className="flex items-center gap-2 text-xs font-mono text-zinc-500 hover:text-emerald-400 transition-colors duration-200"
-              >
-                <Mail className="w-4 h-4" />
-                {CANDIDATE_EMAIL}
-              </a>
+            {/* Right — CSS Quantum Orb */}
+            <motion.div
+              variants={slideInRight}
+              initial="hidden"
+              animate="visible"
+              className="flex items-center justify-center"
+            >
+              <div className="relative">
+                <QuantumOrbCSS />
+                {/* Stats around orb */}
+                <div className="absolute -top-4 -right-4 px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-zinc-900/90 backdrop-blur-sm">
+                  <div className="text-xs font-mono text-zinc-500">Pass Rate</div>
+                  <div className="text-sm font-mono text-emerald-400 font-bold">{passRate.toFixed(1)}%</div>
+                </div>
+                <div className="absolute -bottom-4 -left-4 px-3 py-1.5 rounded-lg border border-cyan-500/30 bg-zinc-900/90 backdrop-blur-sm">
+                  <div className="text-xs font-mono text-zinc-500">P99 Latency</div>
+                  <div className="text-sm font-mono text-cyan-400 font-bold">{p99Display}ms</div>
+                </div>
+                <div className="absolute top-1/2 -right-16 -translate-y-1/2 px-3 py-1.5 rounded-lg border border-amber-500/30 bg-zinc-900/90 backdrop-blur-sm">
+                  <div className="text-xs font-mono text-zinc-500">Active</div>
+                  <div className="text-sm font-mono text-amber-400 font-bold">{activeRuns} runs</div>
+                </div>
+              </div>
             </motion.div>
           </div>
+        </div>
+      </section>
 
-          {/* Right: Live telemetry panel */}
-          <motion.div variants={slideInRight} className="space-y-4">
-            {/* System health card */}
-            <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800/60 backdrop-blur-sm p-6 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-8px_rgba(0,0,0,0.3)]">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-emerald-400" />
-                  <span className="text-xs font-mono text-zinc-400 tracking-widest uppercase">
-                    Live Telemetry
-                  </span>
+      {/* ── SECTION 2: LIVE METRICS TICKER ──────────────────────────────────── */}
+      <section className="relative border-y border-zinc-800/60 bg-zinc-900/30 overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-r from-[#09090b] via-transparent to-[#09090b] pointer-events-none z-10" />
+        <div className="flex items-center">
+          <div className="flex-shrink-0 px-4 py-3 border-r border-zinc-800/60 bg-zinc-900/60">
+            <div className="flex items-center gap-2">
+              <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+              <span className="text-xs font-mono text-emerald-400 tracking-widest uppercase whitespace-nowrap">Live Telemetry</span>
+            </div>
+          </div>
+          <div className="overflow-hidden flex-1">
+            <div
+              className="flex gap-8 py-3 px-6"
+              style={{ animation: "ticker 30s linear infinite" }}
+            >
+              {[
+                { label: "Test Coverage", value: `${coverage}%`, color: "text-emerald-400" },
+                { label: "Pass Rate", value: `${passRate.toFixed(1)}%`, color: "text-emerald-400" },
+                { label: "Avg P99 Latency", value: `${p99Display}ms`, color: "text-cyan-400" },
+                { label: "Flakiness Index", value: `${flakinessIndex}%`, color: "text-amber-400" },
+                { label: "Active Test Runs", value: `${activeRuns}`, color: "text-cyan-400" },
+                { label: "Defects Caught", value: `${defectsCaught}`, color: "text-emerald-400" },
+                { label: "Test Coverage", value: `${coverage}%`, color: "text-emerald-400" },
+                { label: "Pass Rate", value: `${passRate.toFixed(1)}%`, color: "text-emerald-400" },
+                { label: "Avg P99 Latency", value: `${p99Display}ms`, color: "text-cyan-400" },
+                { label: "Flakiness Index", value: `${flakinessIndex}%`, color: "text-amber-400" },
+                { label: "Active Test Runs", value: `${activeRuns}`, color: "text-cyan-400" },
+                { label: "Defects Caught", value: `${defectsCaught}`, color: "text-emerald-400" },
+              ].map((m, i) => (
+                <div key={i} className="flex items-center gap-3 flex-shrink-0">
+                  <span className="text-xs font-mono text-zinc-500 whitespace-nowrap">{m.label}</span>
+                  <span className={`text-sm font-mono font-bold whitespace-nowrap ${m.color}`}>{m.value}</span>
+                  <span className="text-zinc-700">|</span>
                 </div>
-                <PulsingDot color="emerald" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                {[
-                  { label: "Throughput", value: "1,247 RPS", color: "#10b981" },
-                  { label: "P99 Latency", value: "142ms", color: "#f59e0b" },
-                  { label: "Pass Rate", value: "98.7%", color: "#10b981" },
-                  { label: "Flakiness", value: "0.4%", color: "#8b5cf6" },
-                ].map((panel) => (
-                  <div
-                    key={panel.label}
-                    className="rounded-xl bg-zinc-950/60 border border-zinc-800/40 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono text-zinc-500">{panel.label}</span>
-                    </div>
-                    <div className="text-lg font-mono font-bold text-zinc-100">{panel.value}</div>
-                    <Sparkline color={panel.color} />
-                  </div>
-                ))}
-              </div>
+              ))}
             </div>
+          </div>
+        </div>
+      </section>
 
-            {/* Recent test runs */}
-            <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800/60 backdrop-blur-sm p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-8px_rgba(0,0,0,0.3)]">
-              <div className="flex items-center gap-2 mb-3">
-                <Terminal className="w-4 h-4 text-emerald-400" />
-                <span className="text-xs font-mono text-zinc-400 tracking-widest uppercase">
-                  Recent Runs
-                </span>
-              </div>
-              <div className="space-y-2">
-                {[
-                  { suite: "E2E — Checkout Flow", status: "passed", time: "2m 14s", count: "84/84" },
-                  { suite: "API — Auth Service", status: "passed", time: "38s", count: "120/120" },
-                  { suite: "Perf — Load Spike", status: "running", time: "1m 02s", count: "—" },
-                  { suite: "Unit — Data Parser", status: "failed", time: "12s", count: "47/49" },
-                ].map((run, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between py-1.5 border-b border-zinc-800/40 last:border-0"
-                  >
-                    <div className="flex items-center gap-2">
-                      {run.status === "passed" && <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                      {run.status === "failed" && <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />}
-                      {run.status === "running" && <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />}
-                      <span className="text-xs font-mono text-zinc-400">{run.suite}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs font-mono text-zinc-600">{run.time}</span>
-                      <span
-                        className={`text-xs font-mono ${
-                          run.status === "passed"
-                            ? "text-emerald-400"
-                            : run.status === "failed"
-                            ? "text-red-400"
-                            : "text-amber-400"
-                        }`}
-                      >
-                        {run.count}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-// ─── Expertise Pillars ───────────────────────────────────────────────────────
-
-function ExpertiseSection() {
-  return (
-    <section id="expertise" className="relative py-24 md:py-32">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-80px" }}
-          className="space-y-16"
-        >
-          {/* Header */}
-          <motion.div variants={fadeInUp} className="max-w-2xl space-y-4">
-            <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-              Core Expertise
-            </div>
-            <h2 className="text-4xl sm:text-5xl font-bold tracking-tight text-zinc-100 text-balance">
-              Engineering Quality at Every Layer
-            </h2>
-            <p className="text-base text-zinc-400 leading-relaxed">
-              From unit tests to chaos experiments, every discipline is practiced with
-              production-grade rigor. Quality is not a phase. It is a continuous system.
-            </p>
+      {/* ── SECTION 3: TELEMETRY GRID ────────────────────────────────────────── */}
+      <section className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto">
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="mb-8"
+          >
+            <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-2">
+              <BarChart3 className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-lg font-mono text-emerald-400 tracking-widest uppercase">Telemetry Grid</h2>
+            </motion.div>
+            <motion.p variants={fadeInUp} className="text-zinc-500 font-mono text-sm">
+              Real-time system metrics — updating every 2s
+            </motion.p>
           </motion.div>
 
-          {/* Asymmetric bento grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {EXPERTISE_PILLARS.map((pillar, i) => {
-              const c = colorClasses(pillar.color);
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+          >
+            {/* Panel 1 — Throughput */}
+            <motion.div
+              variants={scaleIn}
+              className="relative rounded-xl border border-emerald-500/20 bg-zinc-900/60 backdrop-blur-sm p-5 shadow-[0_0_30px_rgba(16,185,129,0.08)] hover:shadow-[0_0_40px_rgba(16,185,129,0.15)] transition-shadow duration-300"
+            >
+              <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-500/40 to-transparent rounded-t-xl" />
+              <div className="flex items-start justify-between mb-4">
+                <div>
+                  <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase mb-1">Throughput</div>
+                  <div className="text-2xl font-mono font-bold text-emerald-400">{throughputCurrent.toLocaleString("en-US")} <span className="text-sm text-zinc-500">RPS</span></div>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/20">
+                  <TrendingUp className="w-3 h-3 text-emerald-400" />
+                  <span className="text-xs font-mono text-emerald-400">+4.2%</span>
+                </div>
+              </div>
+              <div className="text-xs font-mono text-zinc-600 mb-3">Poisson λ=480 simulation</div>
+              <SparklineSVG points={throughputPoints} color="#10b981" width={240} height={52} filled />
+              <div className="mt-3 flex items-center justify-between text-xs font-mono text-zinc-600">
+                <span>min: {Math.min(...throughputPoints.map(p => p.value)).toFixed(0)}</span>
+                <span>max: {Math.max(...throughputPoints.map(p => p.value)).toFixed(0)}</span>
+              </div>
+            </motion.div>
+
+            {/* Panel 2 — P99 Latency */}
+            <motion.div
+              variants={scaleIn}
+              className="relative rounded-xl border border-cyan-500/20 bg-zinc-900/60 backdrop-blur-sm p-5 shadow-[0_0_30px_rgba(6,182,212,0.08)] hover:shadow-[0_0_40px_rgba(6,182,212,0.15)] transition-shadow duration-300"
+            >
+              <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/40 to-transparent rounded-t-xl" />
+              <div className="flex items-start justify-between mb-4">
+                <div>
+                  <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase mb-1">P99 Latency</div>
+                  <div className="text-2xl font-mono font-bold text-cyan-400">{p99Current} <span className="text-sm text-zinc-500">ms</span></div>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/20">
+                  <TrendingDown className="w-3 h-3 text-cyan-400" />
+                  <span className="text-xs font-mono text-cyan-400">-12ms</span>
+                </div>
+              </div>
+              <div className="text-xs font-mono text-zinc-600 mb-3">Histogram — last 20 samples</div>
+              <BarSparkline points={p99Points} color="#06b6d4" width={240} height={52} />
+              <div className="mt-3 flex items-center justify-between text-xs font-mono text-zinc-600">
+                <span>p50: {(p99Current * 0.6).toFixed(0)}ms</span>
+                <span>p99: {p99Current}ms</span>
+              </div>
+            </motion.div>
+
+            {/* Panel 3 — Flakiness */}
+            <motion.div
+              variants={scaleIn}
+              className="relative rounded-xl border border-amber-500/20 bg-zinc-900/60 backdrop-blur-sm p-5 shadow-[0_0_30px_rgba(245,158,11,0.08)] hover:shadow-[0_0_40px_rgba(245,158,11,0.15)] transition-shadow duration-300"
+            >
+              <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-amber-500/40 to-transparent rounded-t-xl" />
+              <div className="flex items-start justify-between mb-4">
+                <div>
+                  <div className="text-xs font-mono text-zinc-500 tracking-widest uppercase mb-1">Flakiness Index</div>
+                  <div className="text-2xl font-mono font-bold text-amber-400">{(flakinessCurrent * 100).toFixed(3)} <span className="text-sm text-zinc-500">%</span></div>
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/20">
+                  <TrendingDown className="w-3 h-3 text-amber-400" />
+                  <span className="text-xs font-mono text-amber-400">-0.01%</span>
+                </div>
+              </div>
+              <div className="text-xs font-mono text-zinc-600 mb-3">σ² × 0.024 variance model</div>
+              <SparklineSVG points={flakinessPoints} color="#f59e0b" width={240} height={52} filled />
+              <div className="mt-3 flex items-center justify-between text-xs font-mono text-zinc-600">
+                <span>σ²: {(flakinessCurrent / 0.024).toFixed(3)}</span>
+                <span>target: &lt;0.5%</span>
+              </div>
+            </motion.div>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ── SECTION 4: EXPERTISE PILLARS ────────────────────────────────────── */}
+      <section className="py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto">
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="mb-10"
+          >
+            <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-2">
+              <Zap className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-lg font-mono text-emerald-400 tracking-widest uppercase">Expertise Pillars</h2>
+            </motion.div>
+            <motion.p variants={fadeInUp} className="text-zinc-500 font-mono text-sm">
+              Core competencies powering mission-critical quality engineering
+            </motion.p>
+          </motion.div>
+
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+          >
+            {EXPERTISE_PILLARS.map((pillar) => {
+              const colors = pillarColorMap[pillar.color];
+              const Icon = pillar.icon;
               return (
                 <motion.div
                   key={pillar.label}
                   variants={scaleIn}
-                  whileHover={{ y: -4, transition: { duration: 0.2 } }}
-                  className={`relative rounded-2xl border ${c.border} ${c.bg} p-6 space-y-4 backdrop-blur-sm ${c.glow} transition-all duration-300 ${i === 0 ? "lg:col-span-2" : ""}`}
+                  className={`relative rounded-xl border ${colors.border} bg-zinc-900/60 backdrop-blur-sm p-6 ${colors.glow} hover:scale-[1.02] transition-transform duration-200 cursor-default`}
                 >
-                  <div className={`w-10 h-10 rounded-xl ${c.bg} border ${c.border} flex items-center justify-center ${c.text}`}>
-                    <IconFor name={pillar.icon} />
+                  <div className="flex items-start gap-4">
+                    <div className={`flex-shrink-0 w-10 h-10 rounded-lg ${colors.bg} border ${colors.border} flex items-center justify-center`}>
+                      <Icon className={`w-5 h-5 ${colors.text}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline gap-3 mb-1">
+                        <span className={`text-3xl font-mono font-bold ${colors.text}`}>{pillar.value}</span>
+                        <span className="text-xs font-mono text-zinc-500">{pillar.sub}</span>
+                      </div>
+                      <div className="text-sm font-semibold text-zinc-200 mb-2">{pillar.label}</div>
+                      <p className="text-xs text-zinc-500 leading-relaxed">{pillar.description}</p>
+                    </div>
                   </div>
-                  <div>
-                    <div className={`text-3xl font-bold font-mono ${c.text}`}>{pillar.value}</div>
-                    <div className="text-xs font-mono text-zinc-500 mt-0.5">{pillar.sub}</div>
-                  </div>
-                  <div className="text-sm font-semibold text-zinc-200">{pillar.label}</div>
-                  <p className="text-xs text-zinc-500 leading-relaxed">{pillar.detail}</p>
                 </motion.div>
               );
             })}
-          </div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
+          </motion.div>
+        </div>
+      </section>
 
-// ─── Tech Stack Section ──────────────────────────────────────────────────────
-
-function TechStackSection() {
-  const catColors: Record<string, string> = {
-    Automation: "emerald",
-    Performance: "amber",
-    API: "sky",
-    Language: "violet",
-    DevOps: "sky",
-    "CI/CD": "emerald",
-    Reporting: "amber",
-    Advanced: "violet",
-  };
-
-  return (
-    <section id="skills" className="relative py-24 md:py-32 bg-zinc-950/40">
-      <div className="absolute inset-0 pointer-events-none">
-        <div className="absolute inset-0 opacity-[0.02]"
-          style={{
-            backgroundImage: "linear-gradient(rgba(16,185,129,1) 1px, transparent 1px), linear-gradient(90deg, rgba(16,185,129,1) 1px, transparent 1px)",
-            backgroundSize: "32px 32px",
-          }}
-        />
-      </div>
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-80px" }}
-          className="space-y-16"
-        >
-          <motion.div variants={slideInLeft} className="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-                Technical Arsenal
-              </div>
-              <h2 className="text-4xl sm:text-5xl font-bold tracking-tight text-zinc-100 text-balance">
-                Tools That Ship Confidence
-              </h2>
-            </div>
-            <p className="text-sm text-zinc-500 font-mono max-w-xs leading-relaxed">
-              Proficiency levels measured against production usage, not tutorials.
-            </p>
+      {/* ── SECTION 5: TECH STACK ────────────────────────────────────────────── */}
+      <section className="py-16 px-4 sm:px-6 lg:px-8 border-t border-zinc-800/40">
+        <div className="max-w-7xl mx-auto">
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="mb-10"
+          >
+            <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-2">
+              <Cpu className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-lg font-mono text-emerald-400 tracking-widest uppercase">Tech Stack</h2>
+            </motion.div>
+            <motion.p variants={fadeInUp} className="text-zinc-500 font-mono text-sm">
+              Tools and technologies across the quality engineering spectrum
+            </motion.p>
           </motion.div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {TECH_STACK.map((skill, i) => {
-              const color = catColors[skill.cat] ?? "emerald";
-              const c = colorClasses(color);
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+          >
+            {TECH_STACK.map((skill) => {
+              const colors = skillColorMap[skill.color];
               return (
                 <motion.div
                   key={skill.name}
                   variants={fadeInUp}
-                  className="rounded-xl bg-zinc-900/50 border border-zinc-800/50 p-4 space-y-3 hover:border-zinc-700/60 transition-all duration-200"
+                  className="flex items-center gap-3 p-3 rounded-lg border border-zinc-800/60 bg-zinc-900/40 hover:border-zinc-700/60 transition-colors duration-200"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-mono font-semibold text-zinc-200">{skill.name}</span>
-                    <span className={`text-xs font-mono px-2 py-0.5 rounded-full ${c.bg} ${c.text} border ${c.border}`}>
-                      {skill.cat}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <div className="h-1.5 flex-1 rounded-full bg-zinc-800 overflow-hidden">
-                        <motion.div
-                          className={`h-full rounded-full ${c.bar}`}
-                          initial={{ width: 0 }}
-                          whileInView={{ width: `${skill.level}%` }}
-                          viewport={{ once: true }}
-                          transition={{ duration: 0.8, delay: i * 0.04, ease: "easeOut" }}
-                        />
-                      </div>
-                      <span className="text-xs font-mono text-zinc-500 ml-3 w-8 text-right">{skill.level}%</span>
-                    </div>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-// ─── Experience Timeline ─────────────────────────────────────────────────────
-
-function ExperienceSection() {
-  return (
-    <section id="experience" className="relative py-24 md:py-32">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-80px" }}
-          className="space-y-16"
-        >
-          <motion.div variants={fadeInUp} className="space-y-3">
-            <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-              Career Timeline
-            </div>
-            <h2 className="text-4xl sm:text-5xl font-bold tracking-tight text-zinc-100 text-balance">
-              Where the Work Happened
-            </h2>
-          </motion.div>
-
-          <div className="relative">
-            {/* Timeline line */}
-            <div className="absolute left-6 top-0 bottom-0 w-px bg-gradient-to-b from-emerald-500/40 via-zinc-700/40 to-transparent hidden md:block" />
-
-            <div className="space-y-8">
-              {EXPERIENCE_TIMELINE.map((exp, i) => (
-                <motion.div
-                  key={i}
-                  variants={slideInLeft}
-                  className="relative md:pl-16"
-                >
-                  {/* Timeline dot */}
-                  <div className="absolute left-4 top-6 hidden md:flex">
-                    <div className={`w-4 h-4 rounded-full border-2 ${exp.current ? "border-emerald-400 bg-emerald-400/20" : "border-zinc-600 bg-zinc-800"} flex items-center justify-center`}>
-                      {exp.current && <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-zinc-900/50 border border-zinc-800/50 p-6 space-y-5 hover:border-zinc-700/60 transition-all duration-200 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-8px_rgba(0,0,0,0.2)]">
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <h3 className="text-lg font-bold text-zinc-100 font-mono">{exp.role}</h3>
-                          {exp.current && (
-                            <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                              Current
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="text-sm font-mono text-emerald-400">{exp.company}</span>
-                          <span className="text-zinc-600 text-xs">•</span>
-                          <span className="text-xs font-mono text-zinc-500">{exp.location}</span>
-                        </div>
-                      </div>
-                      <span className="text-xs font-mono text-zinc-500 shrink-0">{exp.period}</span>
-                    </div>
-
-                    <ul className="space-y-2">
-                      {exp.highlights.map((h, j) => (
-                        <li key={j} className="flex items-start gap-2">
-                          <ChevronRight className="w-3.5 h-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                          <span className="text-sm text-zinc-400 leading-relaxed">{h}</span>
-                        </li>
-                      ))}
-                    </ul>
-
-                    <div className="flex flex-wrap gap-2">
-                      {exp.tech.map((t) => (
-                        <span
-                          key={t}
-                          className="text-xs font-mono px-2.5 py-1 rounded-lg bg-zinc-800/60 border border-zinc-700/40 text-zinc-400"
-                        >
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          </div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-// ─── Featured Projects ───────────────────────────────────────────────────────
-
-function ProjectsSection() {
-  return (
-    <section id="projects" className="relative py-24 md:py-32 bg-zinc-950/40">
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute bottom-0 left-1/3 w-[400px] h-[400px] rounded-full bg-violet-500/4 blur-[100px]" />
-      </div>
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-80px" }}
-          className="space-y-16"
-        >
-          <motion.div variants={fadeInUp} className="flex flex-col md:flex-row md:items-end md:justify-between gap-6">
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-                Featured Work
-              </div>
-              <h2 className="text-4xl sm:text-5xl font-bold tracking-tight text-zinc-100 text-balance">
-                Systems Built. Failures Prevented.
-              </h2>
-            </div>
-            <Link
-              href="/automation"
-              className="group flex items-center gap-2 text-sm font-mono text-emerald-400 hover:text-emerald-300 transition-colors duration-200 shrink-0"
-            >
-              View full automation suite
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" />
-            </Link>
-          </motion.div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            {FEATURED_PROJECTS.map((proj, i) => {
-              const tagC =
-                proj.tagColor === "emerald"
-                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                  : proj.tagColor === "violet"
-                  ? "bg-violet-500/10 text-violet-400 border-violet-500/20"
-                  : "bg-amber-500/10 text-amber-400 border-amber-500/20";
-
-              return (
-                <motion.div
-                  key={proj.title}
-                  variants={scaleIn}
-                  whileHover={{ y: -6, transition: { duration: 0.2 } }}
-                  className={`group relative rounded-2xl bg-zinc-900/60 border border-zinc-800/60 p-6 space-y-5 backdrop-blur-sm hover:border-zinc-700/60 transition-all duration-300 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-8px_rgba(0,0,0,0.3)] ${i === 0 ? "lg:col-span-2" : ""}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="text-base font-bold text-zinc-100 font-mono leading-snug">{proj.title}</h3>
-                    <span className={`text-xs font-mono px-2 py-0.5 rounded-full border shrink-0 ${tagC}`}>
-                      {proj.tag}
-                    </span>
-                  </div>
-
-                  <p className="text-sm text-zinc-400 leading-relaxed">{proj.description}</p>
-
-                  <div className="flex flex-wrap gap-2">
-                    {proj.metrics.map((m) => (
-                      <span
-                        key={m}
-                        className="flex items-center gap-1.5 text-xs font-mono text-zinc-300 px-2.5 py-1 rounded-lg bg-zinc-800/50 border border-zinc-700/30"
-                      >
-                        <Star className="w-3 h-3 text-emerald-400" />
-                        {m}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {proj.tech.map((t) => (
-                      <span
-                        key={t}
-                        className="text-xs font-mono px-2 py-0.5 rounded bg-zinc-800/60 text-zinc-500"
-                      >
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-
-                  <Link
-                    href={proj.href}
-                    className="group/link flex items-center gap-2 text-xs font-mono text-emerald-400 hover:text-emerald-300 transition-colors duration-200"
-                  >
-                    Explore in depth
-                    <ArrowRight className="w-3.5 h-3.5 group-hover/link:translate-x-1 transition-transform duration-200" />
-                  </Link>
-                </motion.div>
-              );
-            })}
-          </div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-// ─── Certifications + CTA ────────────────────────────────────────────────────
-
-function CredentialsAndCTA() {
-  return (
-    <section id="contact" className="relative py-24 md:py-32">
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full bg-emerald-500/4 blur-[120px]" />
-      </div>
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-80px" }}
-          className="grid grid-cols-1 lg:grid-cols-2 gap-16 items-start"
-        >
-          {/* Certifications */}
-          <motion.div variants={slideInLeft} className="space-y-8">
-            <div className="space-y-3">
-              <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-                Credentials
-              </div>
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-100 text-balance">
-                Verified. Tested. Trusted.
-              </h2>
-            </div>
-
-            <div className="space-y-3">
-              {CERTIFICATIONS.map((cert, i) => (
-                <motion.div
-                  key={i}
-                  variants={fadeInUp}
-                  className="flex items-center gap-4 p-4 rounded-xl bg-zinc-900/50 border border-zinc-800/50 hover:border-zinc-700/60 transition-all duration-200"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                    <Shield className="w-4 h-4 text-emerald-400" />
-                  </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-mono font-semibold text-zinc-200 truncate">{cert.name}</div>
-                    <div className="text-xs font-mono text-zinc-500">{cert.issuer}</div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-mono text-zinc-200">{skill.name}</span>
+                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${colors.badge}`}>{skill.category}</span>
+                      </div>
+                      <span className="text-xs font-mono text-zinc-500">{skill.level}%</span>
+                    </div>
+                    <div className="w-full h-1 rounded-full bg-zinc-800">
+                      <div
+                        className={`h-1 rounded-full ${colors.bar} transition-all duration-1000`}
+                        style={{ width: `${skill.level}%` }}
+                      />
+                    </div>
                   </div>
-                  <span className="text-xs font-mono text-zinc-600 shrink-0">{cert.year}</span>
                 </motion.div>
-              ))}
+              );
+            })}
+          </motion.div>
+        </div>
+      </section>
+
+      {/* ── SECTION 6: RECENT TEST RUNS ─────────────────────────────────────── */}
+      <section className="py-16 px-4 sm:px-6 lg:px-8 border-t border-zinc-800/40">
+        <div className="max-w-7xl mx-auto">
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="mb-10"
+          >
+            <motion.div variants={fadeInUp} className="flex items-center gap-3 mb-2">
+              <Activity className="w-5 h-5 text-emerald-400" />
+              <h2 className="text-lg font-mono text-emerald-400 tracking-widest uppercase">Recent Test Runs</h2>
+            </motion.div>
+            <motion.p variants={fadeInUp} className="text-zinc-500 font-mono text-sm">
+              Latest execution results from the Veridat QE pipeline
+            </motion.p>
+          </motion.div>
+
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="rounded-xl border border-zinc-800/60 bg-zinc-900/40 overflow-hidden"
+          >
+            {/* Table header */}
+            <div className="grid grid-cols-12 gap-4 px-5 py-3 border-b border-zinc-800/60 bg-zinc-900/60">
+              <div className="col-span-2 text-xs font-mono text-zinc-500 uppercase tracking-widest">Run ID</div>
+              <div className="col-span-4 text-xs font-mono text-zinc-500 uppercase tracking-widest">Suite</div>
+              <div className="col-span-2 text-xs font-mono text-zinc-500 uppercase tracking-widest">Status</div>
+              <div className="col-span-2 text-xs font-mono text-zinc-500 uppercase tracking-widest">Duration</div>
+              <div className="col-span-1 text-xs font-mono text-zinc-500 uppercase tracking-widest">Cases</div>
+              <div className="col-span-1 text-xs font-mono text-zinc-500 uppercase tracking-widest">Time</div>
             </div>
 
-            {/* Quick nav to methodology */}
+            {/* Rows */}
+            {RECENT_RUNS.map((run, i) => (
+              <motion.div
+                key={run.id}
+                variants={fadeInUp}
+                className={`grid grid-cols-12 gap-4 px-5 py-4 border-b border-zinc-800/40 last:border-0 hover:bg-zinc-800/20 transition-colors duration-150 ${
+                  i % 2 === 0 ? "" : "bg-zinc-900/20"
+                }`}
+              >
+                <div className="col-span-2">
+                  <span className="text-xs font-mono text-zinc-400">{run.id}</span>
+                </div>
+                <div className="col-span-4">
+                  <span className="text-sm font-mono text-zinc-200 truncate block">{run.suite}</span>
+                </div>
+                <div className="col-span-2">
+                  {run.status === "passed" && (
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-xs font-mono text-emerald-400">passed</span>
+                    </div>
+                  )}
+                  {run.status === "failed" && (
+                    <div className="flex items-center gap-1.5">
+                      <XCircle className="w-3.5 h-3.5 text-red-400" />
+                      <span className="text-xs font-mono text-red-400">failed</span>
+                    </div>
+                  )}
+                  {run.status === "running" && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+                      </span>
+                      <span className="text-xs font-mono text-amber-400 animate-pulse">running</span>
+                    </div>
+                  )}
+                </div>
+                <div className="col-span-2">
+                  <div className="flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-zinc-600" />
+                    <span className="text-xs font-mono text-zinc-400">{run.duration}</span>
+                  </div>
+                </div>
+                <div className="col-span-1">
+                  <span className="text-xs font-mono text-zinc-400">{run.cases}</span>
+                </div>
+                <div className="col-span-1">
+                  <span className="text-xs font-mono text-zinc-600">{run.timestamp}</span>
+                </div>
+              </motion.div>
+            ))}
+          </motion.div>
+
+          {/* Footer CTA */}
+          <motion.div
+            variants={fadeInUp}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="mt-6 flex justify-center"
+          >
             <Link
-              href="/methodology"
-              className="group flex items-center gap-2 text-sm font-mono text-zinc-400 hover:text-emerald-400 transition-colors duration-200"
+              href="/pipeline"
+              className="flex items-center gap-2 px-6 py-3 rounded-lg border border-zinc-700/60 bg-zinc-900/40 hover:border-emerald-500/40 hover:bg-emerald-500/5 text-zinc-400 hover:text-emerald-400 font-mono text-sm transition-all duration-200"
             >
-              <Layers className="w-4 h-4" />
-              Deep-dive into testing methodology
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" />
+              <GitBranch className="w-4 h-4" />
+              View Full Pipeline Gate
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </motion.div>
+        </div>
+      </section>
 
-          {/* CTA card */}
-          <motion.div variants={slideInRight}>
-            <div className="relative rounded-2xl bg-zinc-900/60 border border-emerald-500/20 p-8 space-y-6 shadow-[0_0_48px_rgba(16,185,129,0.08)] backdrop-blur-sm overflow-hidden">
-              {/* Glow accent */}
-              <div className="absolute top-0 right-0 w-48 h-48 rounded-full bg-emerald-500/8 blur-[60px] pointer-events-none" />
-
-              <div className="relative space-y-2">
-                <div className="text-xs font-mono text-emerald-400 tracking-[0.3em] uppercase">
-                  Open to Opportunities
-                </div>
-                <h3 className="text-2xl font-bold text-zinc-100 tracking-tight">
-                  Let's Build Something That Doesn't Break
-                </h3>
-                <p className="text-sm text-zinc-400 leading-relaxed">
-                  Looking for a quality engineer who treats testing as a first-class engineering
-                  discipline? Let's talk about your quality challenges.
-                </p>
-              </div>
-
-              <div className="relative space-y-3">
-                <a
-                  href={`mailto:${CANDIDATE_EMAIL}`}
-                  className="group flex items-center justify-between w-full px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-mono font-semibold text-sm transition-all duration-200 shadow-[0_0_24px_rgba(16,185,129,0.3)] hover:shadow-[0_0_32px_rgba(16,185,129,0.5)]"
-                >
-                  <span className="flex items-center gap-2">
-                    <Mail className="w-4 h-4" />
-                    Send a Message
-                  </span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-200" />
-                </a>
-                <div className="grid grid-cols-2 gap-3">
-                  <a
-                    href={CANDIDATE_LINKEDIN}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800/60 hover:bg-zinc-700/60 border border-zinc-700/40 hover:border-zinc-600/60 text-zinc-300 font-mono text-sm transition-all duration-200"
-                  >
-                    <Linkedin className="w-4 h-4" />
-                    LinkedIn
-                  </a>
-                  <a
-                    href={CANDIDATE_GITHUB}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800/60 hover:bg-zinc-700/60 border border-zinc-700/40 hover:border-zinc-600/60 text-zinc-300 font-mono text-sm transition-all duration-200"
-                  >
-                    <Github className="w-4 h-4" />
-                    GitHub
-                  </a>
-                </div>
-              </div>
-
-              {/* Quick links to pages */}
-              <div className="relative pt-4 border-t border-zinc-800/60 grid grid-cols-2 gap-2">
-                {[
-                  { label: "Automation Suite", href: "/automation", icon: "terminal" },
-                  { label: "Pipeline Gate", href: "/pipeline", icon: "git-branch" },
-                  { label: "Methodology", href: "/methodology", icon: "layers" },
-                  { label: "Live Telemetry", href: "#expertise", icon: "activity" },
-                ].map((link) => (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    className="flex items-center gap-2 text-xs font-mono text-zinc-500 hover:text-emerald-400 transition-colors duration-200 py-1"
-                  >
-                    <ChevronRight className="w-3 h-3 text-zinc-700" />
-                    {link.label}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      </div>
-    </section>
-  );
-}
-
-// ─── Page ────────────────────────────────────────────────────────────────────
-
-export default function HomePage() {
-  return (
-    <main className="relative min-h-screen bg-[#09090b] text-zinc-100 overflow-x-hidden">
-      <HeroSection />
-      <ExpertiseSection />
-      <TechStackSection />
-      <ExperienceSection />
-      <ProjectsSection />
-      <CredentialsAndCTA />
-    </main>
+      {/* ── Keyframe styles ──────────────────────────────────────────────────── */}
+      <style jsx global>{`
+        @keyframes ticker {
+          0% { transform: translateX(0); }
+          100% { transform: translateX(-50%); }
+        }
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
+    </div>
   );
 }
